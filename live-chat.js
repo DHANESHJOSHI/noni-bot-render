@@ -697,10 +697,10 @@ function isTalkingToNoni(msg, username) {
     return true;
   }
 
-  // 2. Track rapid bursts (<3s); repeat Noni mentions are handled by 3-step Discord redirect
+  // 2. Track rapid bursts (<5s matching gatekeeper); repeat Noni mentions beyond 20-25 use Discord redirect
   if (!isFluid) {
     const lastReplyTime = userLastReplyCooldown.get(user);
-    if (lastReplyTime && Date.now() - lastReplyTime < 3000) {
+    if (lastReplyTime && Date.now() - lastReplyTime < 5000) {
       return false;
     }
   }
@@ -2608,20 +2608,20 @@ async function connectLiveStream() {
           userLastReplyCooldown.set(lowerAuthor, Date.now());
           activeConversations.set(lowerAuthor, Date.now());
 
-          // ─── Repeat Noni-Mention Redirect to Discord (3-step escalation + mute) ──
+          // ─── Per-User Cap (20-25 msgs) + 3-Step Discord Redirect & Mute ─────────
           if (!isModOrOwner) {
             const mentionKey = authorId || lowerAuthor;
             const prev = noniMentionState.get(mentionKey);
             const expired = prev && Date.now() - prev.lastAt > 2 * 60 * 60 * 1000;
-            const doubledNoni = /\bnoni\b.*\bnoni\b/i.test(text);
-            const nextCount = (!prev || expired) ? (doubledNoni ? 2 : 1) : prev.count + 1;
-            noniMentionState.set(mentionKey, { count: nextCount, lastAt: Date.now() });
+            const limit = (!prev || expired) ? (20 + Math.floor(Math.random() * 6)) : prev.limit;
+            const nextCount = (!prev || expired) ? 1 : prev.count + 1;
+            noniMentionState.set(mentionKey, { count: nextCount, limit, lastAt: Date.now() });
             if (noniMentionState.size > 1000) {
               const firstKey = noniMentionState.keys().next().value;
               noniMentionState.delete(firstKey);
             }
 
-            if (nextCount === 2) {
+            if (nextCount === limit + 1) {
               if (currentChatId) {
                 await postChatMessage(
                   currentChatId,
@@ -2630,7 +2630,7 @@ async function connectLiveStream() {
               }
               return;
             }
-            if (nextCount === 3) {
+            if (nextCount === limit + 2) {
               if (currentChatId) {
                 await postChatMessage(
                   currentChatId,
@@ -2639,7 +2639,7 @@ async function connectLiveStream() {
               }
               return;
             }
-            if (nextCount === 4) {
+            if (nextCount === limit + 3) {
               if (currentChatId) {
                 await postChatMessage(
                   currentChatId,
@@ -2648,8 +2648,8 @@ async function connectLiveStream() {
               }
               return;
             }
-            if (nextCount >= 5) {
-              console.log(`[LiveChat] 🤫 Ignoring repeat Noni mention #${nextCount} from @${cleanAuthor} after final warning.`);
+            if (nextCount >= limit + 4) {
+              console.log(`[LiveChat] 🤫 Ignoring repeat Noni mention #${nextCount} (limit ${limit}) from @${cleanAuthor} after final warning.`);
               return;
             }
           }
