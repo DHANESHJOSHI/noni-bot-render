@@ -124,13 +124,16 @@ const SOCIAL_BANNERS = [
   "🟢 Fluid Kick par bhi live stream karta hai! https://kick.com/fluidislive par bhi follow kar lo chill & exclusive gameplay ke liye! ✨🎮",
 ];
 
+const COMMANDS_BANNER =
+  "🤖 Commands try karo! !points (score dekho), !enter (giveaway), !rules (rules), !likes (likes), !commands (sabhi commands)! ✨🎮";
+
 let bannerRotationIndex = 0;
 
 const WELCOME_TEMPLATES = [
-  (user) => `@${user} 🌸 𝒥𝑜𝒾𝓃 𝓂𝓎 𝒟𝒾𝓈𝒸𝑜𝓇𝒹 : - https://discord.gg/AUHNnxpgRk Join karke YouTube account Discord se connect kar lena (Settings ➔ Connections)! 💖`,
-  (user) => `@${user} Hey dost! 𝒥𝑜𝒾𝓃 𝓂𝓎 𝒟𝒾𝓈𝒸𝑜𝓇𝒹 : - https://discord.gg/AUHNnxpgRk Aur apna YouTube account Discord se zaroor connect kar lena! ✨🎮`,
-  (user) => `@${user} Welcome! 🌸 𝒥𝑜𝒾𝓃 𝓂𝓎 𝒟𝒾𝓈𝒸𝑜𝓇𝒹 : - https://discord.gg/AUHNnxpgRk Join karke YouTube connect kar lo taaki perks sync ho jayein! 🎯💖`,
-  (user) => `@${user} 🎮 𝒥𝑜𝒾𝓃 𝓂𝓎 𝒟𝒾𝓈𝒸𝑜𝓇𝒹 : - https://discord.gg/AUHNnxpgRk Join karke YouTube account Discord se link kar lena squad roles ke liye! 🔥🚀`,
+  (user) => `@${user} 🌸 Swagat hai aapka Fluid ki stream pe! Commands ke liye !commands, score ke liye !points aur Discord: https://discord.gg/AUHNnxpgRk 💖`,
+  (user) => `@${user} 👋 Welcome to the squad! Acha laga aapko dekh kar — Giveaway ke liye !enter aur rules ke liye !rules likho! ✨🎮`,
+  (user) => `@${user} 🔥 Hey dost, welcome! Chat me active raho — !points se score dekho aur !commands likh kar mere saare features try karo! 🚀💖`,
+  (user) => `@${user} 🌸 Aao aao welcome hai! Stream enjoy karo aur Discord join karo: https://discord.gg/AUHNnxpgRk | Commands: !commands ✨🎯`,
 ];
 
 const processedMessageIds = new Set();
@@ -740,16 +743,24 @@ function isTalkingToNoni(msg, username) {
   return false;
 }
 
-// ─── Abuse & Profanity Filter Regex ──────────────────────────────────────────
+// ─── Abuse, Profanity & Hate Speech Filter Regex ─────────────────────────────
 const ABUSE_REGEX = new RegExp(
   [
     // Short gaali abbreviations & dotted/spaced variations
     "\\b(?:m+[\\s._-]*c+|b+[\\s._-]*c+|b+[\\s._-]*s+[\\s._-]*d+[\\s._-]*k+|b+[\\s._-]*k+[\\s._-]*l+)\\b",
-    // Hindi / Hinglish Gaalis & Slurs
-    "\\b(?:madar[\\s._-]*chod|behen[\\s._-]*chod|bhen[\\s._-]*chod|chutiya|chutiye|chutye|choot|lodu|lauda|laude|lawda|gandu|gaand|randi|rand|bhosdike|bhosadi|bhosda|jhant|jhaant|lund|tatte)\\b",
+    // Hindi / Hinglish Gaalis, Leetspeak & Insults
+    "\\b(?:m[a@]*d[a@]*r[\\s._-]*ch[o0]*d|b[e3]*h[e3]*n[\\s._-]*ch[o0]*d|bh[e3]*n[\\s._-]*ch[o0]*d|ch[u*@]+t[i1]*y[ae]+|chutiyapa|choot|l[o0]+d[u*]+|l[a@]*ud[ae]+|lawd[ae]+|g[a@]+nd[u*]*|gaand\\s*mar[aeo]*|gand\\s*mar[aeo]*|r[a@]+nd[i1]+|randwa|chinal|bh[o0]+sd[i1]*k[e3]*|bhosadi|bhosda|jh[a@]*nt|jhaant|jhatu|l[u*]+nd|tatte|bhadw[ae]+|kutt[aei]+|suar|haram[i1khor]*|kamin[ae]+|dall[ae]+)\\b",
     "\\b(?:maa\\s*ki\\s*chut|teri\\s*maa\\s*ka|behen\\s*ke\\s*laude|chutiye\\s*saale|suar\\s*ke\\s*bacche|randi\\s*ka)\\b",
-    // English slurs
-    "\\b(?:fuck(?:ing|er|ed)?|bitch|asshole|bastard|whore|slut|cunt|nigger|nigga)\\b",
+    // English profanity
+    "\\b(?:f[*u]+ck(?:ing|er|ed|off)?|b[i1]+tch|asshole|b[@a]+st[@a]+rd|whore|slut|cunt)\\b",
+  ].join("|"),
+  "i"
+);
+
+const HATE_SPEECH_REGEX = new RegExp(
+  [
+    "\\b(?:n[i1]+gg(?:er|a)+|f[a@]+gg?[o0]*t|retard(?:ed)?|chhakka|hijr[ae]+|kys|kill\\s*your\\s*self|mar\\s*ja\\s*saale)\\b",
+    "\\b(?:terrorist|jihad[i]?|kafir|katu[ae]+|mull[ae]+|chamar|bhangi|dalit\\s*slur|rape\\s*(?:kr|kar|you|him|her))\\b",
   ].join("|"),
   "i"
 );
@@ -759,10 +770,39 @@ function isAbusive(text) {
   return ABUSE_REGEX.test(text);
 }
 
+function isHateSpeech(text) {
+  if (!text) return false;
+  return HATE_SPEECH_REGEX.test(text);
+}
+
+function getAbuseClapbackReply(text, cleanAuthor, strikes, isFluidTarget = false) {
+  if (strikes >= 2) {
+    return `@${cleanAuthor} Ek baar samajh nahi aaya tha saale? Ab 5 minute ke timeout me baith aur apni aukat yaad rakh! ⛔🤬`;
+  }
+  const lower = (text || "").toLowerCase();
+  if (/\bkutt[aei]+\b/i.test(lower)) {
+    return `@${cleanAuthor} Tu hoga kutta saale! Aukat me reh, yahan bakchodi aur gaali nahi chalegi! Comment delete, ab sudhar ja 😤🔥`;
+  }
+  if (/\b(?:g[a@]+nd|l[a@]*ud[ae]+|lawd[ae]+)\b/i.test(lower)) {
+    return `@${cleanAuthor} Apni gandi bakwas apne paas rakh saale! Yahan gaali dega toh muh tod jawab milega, aukat me reh! Comment delete 🤬🔥`;
+  }
+  if (/\b(?:ch[u*@]+t[i1]*y[ae]+|mc|bc|bsdk|bkl|madarchod|behenchod|bhenchod)\b/i.test(lower)) {
+    return `@${cleanAuthor} Chal nikal chutiye! Apni shakal dekh aur aukat me reh, Fluid ki stream pe bakchodi mat kar! Comment delete 🤬🔥`;
+  }
+  if (isFluidTarget) {
+    return `@${cleanAuthor} Oye saale Fluid ko kuch bola na toh muh tod dungi! Aukat me reh, bakchodi aur gaali yahan nahi chalegi! Comment delete 🤬🛡️`;
+  }
+  const fallbacks = [
+    `@${cleanAuthor} Oye saale apni bakchodi apne ghar rakh! Yahan gaali dega toh seedha baahar phenk dungi, aukat me reh! Comment delete 😤🔥`,
+    `@${cleanAuthor} Chal bhag badtameez! Tameez seekh ke aa, yahan gandi gaali aur bakwas bilkul nahi chalegi! Comment delete 🤬🚫`,
+  ];
+  return fallbacks[Math.floor(Math.random() * fallbacks.length)];
+}
+
 // ─── Fluid Protection Engine (Strict Zero Tolerance for Disrespecting Fluid) ─
 const FLUID_TARGET_REGEX = /\b(?:fluid|streamer|flud|fluidislive|the_fluid)\b|@(?:fluid|fluidislive|the_fluid)/i;
 const FLUID_NOOB_WORDS = /\b(?:noob|nub|noobie|noobda|noobdi|nobda|bot|botda|botdi|hawa\s*me\s*aim|aim\s*tatti|tatti\s*gameplay|tatti\s*player|khelna\s*nahi\s*aata|khelna\s*seekh|hug\s*diya)\b/i;
-const FLUID_TOXIC_WORDS = /\b(?:chutiya|chutiye|chutye|lodu|lauda|laude|lawda|gandu|bhosdike|bhosda|lund|tatte|madarchod|mc|bc|bsdk|bkl|kutta|kutte|suar|harami|kamina)\b/i;
+const FLUID_TOXIC_WORDS = /\b(?:chutiya|chutiye|chutye|lodu|lauda|laude|lawda|gandu|bhosdike|bhosda|lund|tatte|madarchod|mc|bc|bsdk|bkl|kutta|kutte|suar|harami|kamina|gand|gaand)\b/i;
 
 export function isInsultingFluid(text) {
   if (!text) return false;
@@ -1780,7 +1820,7 @@ function startBannerInterval() {
     if (elapsedMinutes >= minWait && messagesSinceLastBanner >= minMsgs) {
       let banner = "";
       const gaStats = getGiveawayStats();
-      const totalSlots = (QUIET_CHAT_MODE ? 4 : 5) + (gaStats.active ? 1 : 0);
+      const totalSlots = (QUIET_CHAT_MODE ? 5 : 6) + (gaStats.active ? 1 : 0);
       const modIndex = bannerRotationIndex % totalSlots;
       if (gaStats.active && modIndex === totalSlots - 1) {
         banner = `🎁🔥 [${gaStats.prize} GIVEAWAY LIVE!] !enter likho (min ${gaStats.minMessages} msgs + Follow IG @fluidislive, Kick Fluidislive, YT & Discord) | !rules 🎟️`;
@@ -1792,6 +1832,8 @@ function startBannerInterval() {
         banner = SOCIAL_BANNERS[1];
       } else if (modIndex === 2 || modIndex === 3) {
         banner = SOCIAL_BANNERS[2];
+      } else if ((QUIET_CHAT_MODE && modIndex === 4) || (!QUIET_CHAT_MODE && modIndex === 5)) {
+        banner = COMMANDS_BANNER;
       } else {
         banner = SOCIAL_BANNERS[3];
       }
@@ -2298,6 +2340,16 @@ async function connectLiveStream() {
         return;
       }
 
+      if (/^!(?:commands?|help)\b/i.test(text)) {
+        if (currentChatId) {
+          await postChatMessage(
+            currentChatId,
+            `🤖 Commands: !points (score) | !leaderboard | !enter (giveaway) | !tickets | !rules | !likes | !discord | !noni <baat> ✨`
+          );
+        }
+        return;
+      }
+
       if (/^!pickwinner\b/i.test(text)) {
         if (!isGiveawayAdmin) {
           if (currentChatId) await postChatMessage(currentChatId, `@${cleanAuthor} Winner sirf Fluid ya moderators draw kar sakte hain! 🌸`);
@@ -2472,7 +2524,20 @@ async function connectLiveStream() {
         }
       }
 
-      // ─── 1. Real-Time AI Moderation Engine (Profanity / Abuse Auto-Deletion) ──
+      // ─── 1. Zero-Tolerance Hate Speech & Abuse Auto-Deletion + Hindi Clapback ──
+      if (isHateSpeech(text)) {
+        console.warn(`[Moderation] ⛔ Hate speech detected from @${cleanAuthor}: "${text}". Deleting + 5m timeout...`);
+        await deleteChatMessage(chatItem.id);
+        await timeoutChatUser(currentChatId, authorId, 300);
+        if (currentChatId) {
+          await postChatMessage(
+            currentChatId,
+            `@${cleanAuthor} Hate speech aur gandi baatein yahan bilkul zero tolerance hain! Comment delete + 5 min timeout! 🚫⛔`
+          );
+        }
+        return;
+      }
+
       if (isAbusive(text)) {
         console.warn(`[Moderation] 🚫 Abusive message detected from @${cleanAuthor}: "${text}". Deleting...`);
         await deleteChatMessage(chatItem.id);
@@ -2481,19 +2546,14 @@ async function connectLiveStream() {
         userStrikes.set(authorId, strikes);
 
         if (currentChatId) {
-          if (strikes === 1) {
-            await postChatMessage(
-              currentChatId,
-              `@${cleanAuthor} Aisi gandi bhasha yahan allow nahi hai! Clean raho varna main timeout de doongi! 🚫🤫`
-            );
-          } else {
+          if (strikes >= 2) {
             console.warn(`[Moderation] ⛔ User @${cleanAuthor} reached strike ${strikes}. Timing out for 5 minutes.`);
             await timeoutChatUser(currentChatId, authorId, 300);
-            await postChatMessage(
-              currentChatId,
-              `@${cleanAuthor} ko maine 5 minute ka timeout de diya hai! Stream chat me tameez se raho! ⛔⏳`
-            );
           }
+          await postChatMessage(
+            currentChatId,
+            getAbuseClapbackReply(text, cleanAuthor, strikes, FLUID_TARGET_REGEX.test(text))
+          );
         }
         return; // Do not process or reply to deleted abusive messages
       }
@@ -2507,19 +2567,14 @@ async function connectLiveStream() {
         userStrikes.set(authorId, strikes);
 
         if (currentChatId) {
-          if (strikes === 1) {
-            await postChatMessage(
-              currentChatId,
-              `@${cleanAuthor} Fluid ko noob ya ulta-seedha bolna bilkul allow nahi hai! Mera Fluid pro hai aur mera hero hai! Message delete kar diya hai, tameez se raho! 😤🛡️`
-            );
-          } else {
+          if (strikes >= 2) {
             console.warn(`[Moderation] ⛔ User @${cleanAuthor} reached strike ${strikes} for disrespecting Fluid. Timing out for 5 minutes.`);
             await timeoutChatUser(currentChatId, authorId, 300);
-            await postChatMessage(
-              currentChatId,
-              `@${cleanAuthor} ko maine 5 minute ka timeout de diya hai! Fluid ke baare me bakwaas yahan bilkul nahi chalegi! ⛔⏳`
-            );
           }
+          await postChatMessage(
+            currentChatId,
+            getAbuseClapbackReply(text, cleanAuthor, strikes, true)
+          );
         }
         return; // Do not process or reply further
       }
@@ -2571,13 +2626,13 @@ async function connectLiveStream() {
         console.log(`[LiveChat] 🌸 User @${cleanAuthor} called Noni by name after saying bye! Unmuted.`);
       }
 
-      // ─── 3. New Chatter Warm Welcome Engine (disabled in QUIET_CHAT_MODE) ──
-      if (!QUIET_CHAT_MODE && !seenChatters.has(lowerAuthor) && !isFluidUser) {
+      // ─── 3. First-Time Chatter Warm Welcome + Commands Hint ─────────────────
+      if (!seenChatters.has(lowerAuthor) && !isFluidUser) {
         seenChatters.add(lowerAuthor);
         const now = Date.now();
         const isAddressingNoni = isTalkingToNoni(text, cleanAuthor);
         // Greet newcomer ONLY if they are NOT addressing Noni (avoids double-reply: welcome + AI response)
-        if (!isAddressingNoni && currentChatId && now - lastWelcomeTime > 20000) {
+        if (!isAddressingNoni && currentChatId && now - lastWelcomeTime > 15000) {
           lastWelcomeTime = now;
           const greetingFn = WELCOME_TEMPLATES[Math.floor(Math.random() * WELCOME_TEMPLATES.length)];
           const welcomeMsg = greetingFn(cleanAuthor);
