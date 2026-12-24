@@ -2210,6 +2210,15 @@ async function connectLiveStream() {
 
       if (/^!(?:giveaway|ga)\b/i.test(text)) {
         const arg = text.replace(/^!(?:giveaway|ga)\s*/i, "").trim();
+        if (/^rules?\b/i.test(arg)) {
+          if (currentChatId) {
+            await postChatMessage(
+              currentChatId,
+              `📜 Giveaway Rules: 1) Regular Viewer & Active Chat 2) Follow IG @fluidislive 3) Follow Kick Fluidislive 4) Join YT & Discord 5) !enter 🎟️`
+            );
+          }
+          return;
+        }
         if (/^start\b/i.test(arg)) {
           if (!isGiveawayAdmin) {
             if (currentChatId) await postChatMessage(currentChatId, `@${cleanAuthor} Giveaway sirf Fluid ya moderators start kar sakte hain! 🌸`);
@@ -2220,7 +2229,7 @@ async function connectLiveStream() {
           if (currentChatId) {
             await postChatMessage(
               currentChatId,
-              `🎁🔥 [${ga.prize} GIVEAWAY OPEN!] Active viewers chat me !enter likh kar join karein (min ${ga.minMessages} msgs zaroori, zyada Squad Points = zyada tickets up to 5x)! 🎟️✨`
+              `🎁🔥 [${ga.prize} GIVEAWAY OPEN!] !enter likho (min ${ga.minMessages} msgs + Follow IG @fluidislive, Kick Fluidislive, YT & Discord)! 🎟️✨`
             );
           }
           return;
@@ -2245,7 +2254,7 @@ async function connectLiveStream() {
             } else {
               await postChatMessage(
                 currentChatId,
-                `🎉🏆 CONGRATULATIONS @${res.winner.username}! Aapne ${res.prize} Giveaway jeet liya hai (${res.winner.tickets} tickets, ${res.winner.totalMessages} msgs, ${res.winner.points} pts)! Discord pe claim karo! 💖🔥`
+                `🎉🏆 WINNER: @${res.winner.username} (${res.prize}, ${res.winner.tickets}x)! Claim ke liye Discord + IG @fluidislive & Kick Fluidislive follow verify zaroori! 💖`
               );
             }
           }
@@ -2253,6 +2262,16 @@ async function connectLiveStream() {
         }
         if (currentChatId) {
           await postChatMessage(currentChatId, getGiveawayStatusSummary());
+        }
+        return;
+      }
+
+      if (/^!(?:rules|giveawayrules)\b/i.test(text)) {
+        if (currentChatId) {
+          await postChatMessage(
+            currentChatId,
+            `📜 Giveaway Rules: 1) Regular Viewer & Active Chat 2) Follow IG @fluidislive 3) Follow Kick Fluidislive 4) Join YT & Discord 5) !enter 🎟️`
+          );
         }
         return;
       }
@@ -2269,7 +2288,7 @@ async function connectLiveStream() {
           } else {
             await postChatMessage(
               currentChatId,
-              `🎉🏆 CONGRATULATIONS @${res.winner.username}! Aapne ${res.prize} Giveaway jeet liya hai (${res.winner.tickets} tickets, ${res.winner.totalMessages} msgs, ${res.winner.points} pts)! Discord pe claim karo! 💖🔥`
+              `🎉🏆 WINNER: @${res.winner.username} (${res.prize}, ${res.winner.tickets}x)! Claim ke liye Discord + IG @fluidislive & Kick Fluidislive follow verify zaroori! 💖`
             );
           }
         }
@@ -2283,12 +2302,12 @@ async function connectLiveStream() {
             if (!res.alreadyEntered) {
               await postChatMessage(
                 currentChatId,
-                `🎟️✅ @${cleanAuthor} aap ${res.prize} giveaway me ENTER ho gaye! Tickets: ${res.entry.tickets}x | Total Entries: ${res.totalEntries} 🔥`
+                `🎟️✅ @${cleanAuthor} ${res.prize} me ENTER! (${res.entry.tickets}x tickets, Total: ${res.totalEntries}) Rule: Follow IG @fluidislive & Kick Fluidislive! 🔥`
               );
             } else {
               await postChatMessage(
                 currentChatId,
-                `🎟️ @${cleanAuthor} aap pehle se entered ho (${res.entry.tickets}x tickets)! Total Entries: ${res.totalEntries} ✨`
+                `🎟️ @${cleanAuthor} pehle se entered (${res.entry.tickets}x tickets, Total: ${res.totalEntries})! IG @fluidislive & Kick follow check kar lena ✨`
               );
             }
           } else if (res.reason === "not_enough_activity") {

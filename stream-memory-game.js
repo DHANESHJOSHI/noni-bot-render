@@ -853,7 +853,7 @@ export function getGiveawayStatusSummary() {
     }
     return `🎁 Abhi koi giveaway open nahi hai! Fluid ya mods !giveaway start likh kar ${stats.prize} giveaway start kar sakte hain. ✨`;
   }
-  return `🎁 [${stats.prize} GIVEAWAY LIVE] Entries: ${stats.totalEntries} | Total Tickets: ${stats.totalTickets} | Min Activity: ${stats.minMessages} msgs. Join karne ke liye !enter likho! 🎟️🔥`;
+  return `🎁 [${stats.prize} GIVEAWAY LIVE] Entries: ${stats.totalEntries} (${stats.totalTickets} tickets) | !enter likho & Follow IG @fluidislive, Kick Fluidislive, YT & Discord! 🎟️`;
 }
 
 export function pickGiveawayWinner() {

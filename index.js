@@ -1463,7 +1463,7 @@ http
               prize: payload.prize || "1000 VP",
               minMessages: payload.minMessages || 3,
             });
-            const announceMsg = `🎁🔥 [${ga.prize} GIVEAWAY OPEN!] Active viewers chat me !enter likh kar join karein (min ${ga.minMessages} msgs zaroori, zyada Squad Points = zyada tickets up to 5x)! 🎟️✨`;
+            const announceMsg = `🎁🔥 [${ga.prize} GIVEAWAY OPEN!] !enter likho (min ${ga.minMessages} msgs + Follow IG @fluidislive, Kick Fluidislive, YT & Discord)! 🎟️✨`;
             let chatPost = { sent: false };
             if (payload.announce !== false) {
               chatPost = await sendVoiceChatMessage(announceMsg).catch((e) => ({ success: false, reason: e.message }));
