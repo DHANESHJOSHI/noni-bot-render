@@ -697,12 +697,11 @@ function isTalkingToNoni(msg, username) {
     return true;
   }
 
-  // 2. Per-user reply cooldown to prevent rapid repeat replies / chatter flooding
+  // 2. Track rapid bursts (<3s); repeat Noni mentions are handled by 3-step Discord redirect
   if (!isFluid) {
-    const cooldownMs = QUIET_CHAT_MODE ? 45000 : 10000;
     const lastReplyTime = userLastReplyCooldown.get(user);
-    if (lastReplyTime && Date.now() - lastReplyTime < cooldownMs) {
-      return false; // Prevent rapid repeat replies to same chatter
+    if (lastReplyTime && Date.now() - lastReplyTime < 3000) {
+      return false;
     }
   }
 
@@ -823,6 +822,7 @@ export function isReplyingAboutFluidHottie(text) {
 }
 
 const userStrikes = new Map(); // authorId -> strikes count
+const noniMentionState = new Map(); // authorKey -> { count, lastAt } for 3-step Discord redirect
 
 /**
  * Deletes an abusive message from YouTube Live Chat in real time.
@@ -2607,6 +2607,52 @@ async function connectLiveStream() {
           if (!isFluidUser) inFlightChatters.add(lowerAuthor);
           userLastReplyCooldown.set(lowerAuthor, Date.now());
           activeConversations.set(lowerAuthor, Date.now());
+
+          // ─── Repeat Noni-Mention Redirect to Discord (3-step escalation + mute) ──
+          if (!isModOrOwner) {
+            const mentionKey = authorId || lowerAuthor;
+            const prev = noniMentionState.get(mentionKey);
+            const expired = prev && Date.now() - prev.lastAt > 2 * 60 * 60 * 1000;
+            const doubledNoni = /\bnoni\b.*\bnoni\b/i.test(text);
+            const nextCount = (!prev || expired) ? (doubledNoni ? 2 : 1) : prev.count + 1;
+            noniMentionState.set(mentionKey, { count: nextCount, lastAt: Date.now() });
+            if (noniMentionState.size > 1000) {
+              const firstKey = noniMentionState.keys().next().value;
+              noniMentionState.delete(firstKey);
+            }
+
+            if (nextCount === 2) {
+              if (currentChatId) {
+                await postChatMessage(
+                  currentChatId,
+                  `@${cleanAuthor} Tum Discord join karo (https://discord.gg/AUHNnxpgRk), wahan pe baat karenge! Yahan stream chat me aise baat karna accha nahi lagta 🙈💬`
+                );
+              }
+              return;
+            }
+            if (nextCount === 3) {
+              if (currentChatId) {
+                await postChatMessage(
+                  currentChatId,
+                  `@${cleanAuthor} Discord join karo (https://discord.gg/AUHNnxpgRk), wahan baat karte hain! 🙂👉`
+                );
+              }
+              return;
+            }
+            if (nextCount === 4) {
+              if (currentChatId) {
+                await postChatMessage(
+                  currentChatId,
+                  `@${cleanAuthor} Ab bologe toh main tumse baat nahi karungi! Bola na Discord join karo 😠💢`
+                );
+              }
+              return;
+            }
+            if (nextCount >= 5) {
+              console.log(`[LiveChat] 🤫 Ignoring repeat Noni mention #${nextCount} from @${cleanAuthor} after final warning.`);
+              return;
+            }
+          }
 
         // Handle Managing Moderator Title Change command in Live Chat
         if (isTitleChangeCommand(text)) {
