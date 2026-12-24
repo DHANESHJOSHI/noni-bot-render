@@ -58,6 +58,7 @@ import {
   STREAM_ONLY_MODE,
   ENABLE_CLIPPER,
   ENABLE_AUDIO_LISTENER,
+  QUIET_CHAT_MODE,
 } from "./stream-gate.js";
 
 // Set desktop Chrome user-agent for Innertube reliability
@@ -668,7 +669,7 @@ function isTalkingToNoni(msg, username) {
   const hasExplicitNoniName =
     /@(?:FLUID_X_Noni|fluid_x_noni|noni)\b/i.test(text) ||
     /\b(?:noni|fluid_x_noni)\b/i.test(text) ||
-    /^!(?:noni)\b/i.test(text);
+    /^!(?:noni|ask)\b/i.test(text);
 
   // If user previously said bye:
   // Noni must NOT reply to them UNTIL they explicitly say Noni's name!
@@ -689,10 +690,11 @@ function isTalkingToNoni(msg, username) {
     return true;
   }
 
-  // 2. Per-user reply cooldown to prevent rapid repeat replies / duplicates (10s cooldown per chatter, except Fluid)
+  // 2. Per-user reply cooldown to prevent rapid repeat replies / chatter flooding
   if (!isFluid) {
+    const cooldownMs = QUIET_CHAT_MODE ? 45000 : 10000;
     const lastReplyTime = userLastReplyCooldown.get(user);
-    if (lastReplyTime && Date.now() - lastReplyTime < 10000) {
+    if (lastReplyTime && Date.now() - lastReplyTime < cooldownMs) {
       return false; // Prevent rapid repeat replies to same chatter
     }
   }
@@ -700,8 +702,8 @@ function isTalkingToNoni(msg, username) {
   // 3. Explicit Handle / Tag mentions (@FLUID_X_Noni, @noni, fluid_x_noni)
   if (/@(?:FLUID_X_Noni|fluid_x_noni|noni)\b/i.test(text)) return true;
 
-  // 4. Explicit Nightbot / Discord command invocation (!noni, /noni)
-  if (/^!(?:noni)\b/i.test(text)) return true;
+  // 4. Explicit Nightbot / Zephy-style command invocation (!noni, !ask)
+  if (/^!(?:noni|ask)\b/i.test(text)) return true;
 
   // 5. Require explicit invocation or direct address (eliminates 90s blind message hijacking)
   if (!hasExplicitNoniName) return false;
@@ -1718,7 +1720,9 @@ function startWaterReminderInterval() {
     const elapsedMinutes = (now - lastWaterReminderTime) / (60 * 1000);
 
     // If chat is dead/inactive, do NOT blindly spam reminder!
-    if (elapsedMinutes >= 15 && messagesSinceLastWater >= 10) {
+    const minWait = QUIET_CHAT_MODE ? 35 : 15;
+    const minMsgs = QUIET_CHAT_MODE ? 25 : 10;
+    if (elapsedMinutes >= minWait && messagesSinceLastWater >= minMsgs) {
       const msg = `💧 @FLUID IS LIVE Fluid mere pyare dost, thoda paani pi lo, stay hydrated! 🌸🥤`;
       console.log(`[Hydration] 💧 Posting chat-responsive water reminder (messages since last: ${messagesSinceLastWater})...`);
       lastWaterReminderTime = now;
@@ -1747,16 +1751,18 @@ function startBannerInterval() {
     const now = Date.now();
     const elapsedMinutes = (now - lastBannerTime) / (60 * 1000);
 
-    if (elapsedMinutes >= 10 && messagesSinceLastBanner >= 12) {
+    const minWait = QUIET_CHAT_MODE ? 25 : 10;
+    const minMsgs = QUIET_CHAT_MODE ? 25 : 12;
+    if (elapsedMinutes >= minWait && messagesSinceLastBanner >= minMsgs) {
       let banner = "";
-      const modIndex = bannerRotationIndex % 5;
+      const modIndex = bannerRotationIndex % (QUIET_CHAT_MODE ? 4 : 5);
       if (modIndex === 0) {
         banner = getDynamicLikeGoalBanner();
-      } else if (modIndex === 2) {
+      } else if (!QUIET_CHAT_MODE && modIndex === 2) {
         banner = FLUID_HOTTIE_PROMPTS[Math.floor(Math.random() * FLUID_HOTTIE_PROMPTS.length)];
       } else if (modIndex === 1) {
         banner = SOCIAL_BANNERS[1];
-      } else if (modIndex === 3) {
+      } else if (modIndex === 2 || modIndex === 3) {
         banner = SOCIAL_BANNERS[2];
       } else {
         banner = SOCIAL_BANNERS[3];
@@ -2096,34 +2102,36 @@ async function connectLiveStream() {
       recordViewerActivity(authorId, cleanAuthor, text);
       checkAndEnrichCreatorStatus(authorId, cleanAuthor).catch(() => {});
 
-      // ─── 🎵 Cross-Platform Discord Music Memory (Ask viewer about recent song) ──
-      try {
-        const isAddressingNoni = isTalkingToNoni(text, cleanAuthor);
-        const linkedMusicUser = await findUserByYouTubeHandle(cleanAuthor);
-        if (
-          !isAddressingNoni &&
-          linkedMusicUser &&
-          linkedMusicUser.lastPlayedSong &&
-          !linkedMusicUser.lastPlayedSong.askedOnStream
-        ) {
-          const song = linkedMusicUser.lastPlayedSong;
-          const hoursAgo = (Date.now() - (song.playedAt || 0)) / (1000 * 60 * 60);
-          if (hoursAgo <= 48 && currentChatId) {
-            await markSongAskedOnStream(linkedMusicUser.userId);
-            const songName = song.title ? `"${song.title.slice(0, 45)}"` : "vo gaana";
-            const greeting = `@${cleanAuthor} Arey! Kaisa laga tha ${songName} jo aap Discord pe sun rahe the? Maza aaya na? 🎶🌸`;
-            await postChatMessage(currentChatId, greeting);
-            console.log(`[LiveChat] 🎵 Asked @${cleanAuthor} about their Discord song: ${songName}`);
-            return;
+      // ─── 🎵 Cross-Platform Discord Music Memory (Only when not in quiet mode) ──
+      if (!QUIET_CHAT_MODE) {
+        try {
+          const isAddressingNoni = isTalkingToNoni(text, cleanAuthor);
+          const linkedMusicUser = await findUserByYouTubeHandle(cleanAuthor);
+          if (
+            !isAddressingNoni &&
+            linkedMusicUser &&
+            linkedMusicUser.lastPlayedSong &&
+            !linkedMusicUser.lastPlayedSong.askedOnStream
+          ) {
+            const song = linkedMusicUser.lastPlayedSong;
+            const hoursAgo = (Date.now() - (song.playedAt || 0)) / (1000 * 60 * 60);
+            if (hoursAgo <= 48 && currentChatId) {
+              await markSongAskedOnStream(linkedMusicUser.userId);
+              const songName = song.title ? `"${song.title.slice(0, 45)}"` : "vo gaana";
+              const greeting = `@${cleanAuthor} Arey! Kaisa laga tha ${songName} jo aap Discord pe sun rahe the? Maza aaya na? 🎶🌸`;
+              await postChatMessage(currentChatId, greeting);
+              console.log(`[LiveChat] 🎵 Asked @${cleanAuthor} about their Discord song: ${songName}`);
+              return;
+            }
           }
+        } catch (musicErr) {
+          console.error("[LiveChat] Music memory check note:", musicErr.message);
         }
-      } catch (musicErr) {
-        console.error("[LiveChat] Music memory check note:", musicErr.message);
       }
 
-      // ─── 🤣 Chat Laugh Spike & Funny Moment Auto-Clipper ───────────────────
+      // ─── 🤣 Chat Laugh Spike & Funny Moment Auto-Clipper (Only if ENABLE_CLIPPER=true) ──
       const LAUGH_REGEX = /(?:haha+|lmao+|rofl+|lol+|xd+|\bhehe+\b|[😂🤣]+)/i;
-      if (LAUGH_REGEX.test(text)) {
+      if (ENABLE_CLIPPER && LAUGH_REGEX.test(text)) {
         const now = Date.now();
         recentLaughMessages.push({ timestamp: now, author: cleanAuthor });
         recentLaughMessages = recentLaughMessages.filter((m) => now - m.timestamp < 15000);
@@ -2374,8 +2382,8 @@ async function connectLiveStream() {
         console.log(`[LiveChat] 🌸 User @${cleanAuthor} called Noni by name after saying bye! Unmuted.`);
       }
 
-      // ─── 3. New Chatter Warm Welcome Engine ──────────────────────────────────
-      if (!seenChatters.has(lowerAuthor) && !isFluidUser) {
+      // ─── 3. New Chatter Warm Welcome Engine (disabled in QUIET_CHAT_MODE) ──
+      if (!QUIET_CHAT_MODE && !seenChatters.has(lowerAuthor) && !isFluidUser) {
         seenChatters.add(lowerAuthor);
         const now = Date.now();
         const isAddressingNoni = isTalkingToNoni(text, cleanAuthor);

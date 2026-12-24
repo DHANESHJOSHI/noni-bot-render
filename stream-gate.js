@@ -8,6 +8,7 @@
 export const STREAM_ONLY_MODE = process.env.STREAM_ONLY_MODE !== "false";
 export const ENABLE_CLIPPER = process.env.ENABLE_CLIPPER === "true";
 export const ENABLE_AUDIO_LISTENER = process.env.ENABLE_AUDIO_LISTENER === "true";
+export const QUIET_CHAT_MODE = process.env.QUIET_CHAT_MODE !== "false";
 const POST_STREAM_GRACE_MS = Number(process.env.POST_STREAM_GRACE_MS || 15 * 60 * 1000);
 
 const state = {

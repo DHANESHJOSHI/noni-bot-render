@@ -49,6 +49,7 @@ import {
   setKickLiveState,
   STREAM_ONLY_MODE,
   ENABLE_AUDIO_LISTENER,
+  QUIET_CHAT_MODE,
 } from "./stream-gate.js";
 
 const execFileAsync = promisify(execFile);
@@ -785,11 +786,15 @@ async function handleKickMessage(msgObj) {
     return;
   }
 
-  const mentionsNoni =
-    /\b(?:noni|jetha|jethalal|jethiya|gada|bapuji|champaklal|natu|bagha|dhairya|rp|gta)\b/i.test(text) ||
-    lowerText.includes(`@${KICK_BOT_USERNAME.toLowerCase()}`) ||
-    lowerText.includes("@the_fluid") ||
-    lowerText.includes("@fluid");
+  const mentionsNoni = QUIET_CHAT_MODE
+    ? /\bnoni\b/i.test(text) ||
+      /^!(?:noni|ask)\b/i.test(text) ||
+      lowerText.includes(`@${KICK_BOT_USERNAME.toLowerCase()}`) ||
+      lowerText.includes("@noni")
+    : /\b(?:noni|jetha|jethalal|jethiya|gada|bapuji|champaklal|natu|bagha|dhairya|rp|gta)\b/i.test(text) ||
+      lowerText.includes(`@${KICK_BOT_USERNAME.toLowerCase()}`) ||
+      lowerText.includes("@the_fluid") ||
+      lowerText.includes("@fluid");
 
   const isFluidUser =
     authorLower === "the_fluid" ||
@@ -834,8 +839,8 @@ async function handleKickMessage(msgObj) {
     return;
   }
 
-  // Layer 6: Per-Chatter Reply Cooldown (4s for Fluid, 6s for viewers)
-  const chatterCooldown = isFluidUser ? 4000 : 6000;
+  // Layer 6: Per-Chatter Reply Cooldown
+  const chatterCooldown = isFluidUser ? 4000 : (QUIET_CHAT_MODE ? 30000 : 6000);
   const lastReplied = lastRepliedPerUser.get(authorLower) || 0;
   const timeSinceLast = now - lastReplied;
   if (timeSinceLast < chatterCooldown) {
@@ -881,11 +886,12 @@ async function handleKickMessage(msgObj) {
   const lastInteraction = activeConversations.get(authorLower) || 0;
   const isOngoingConvo = now - lastInteraction < 300000;
 
-  const shouldRespond =
-    isFluidUser || // 🌟 FLUID (Streamer) ALWAYS gets a response!
-    mentionsNoni ||
-    isGreeting ||
-    (isOngoingConvo && lowerText.length >= 2);
+  const shouldRespond = QUIET_CHAT_MODE
+    ? mentionsNoni || (isFluidUser && /\b(?:noni|gf|girlfriend|babe|jaan)\b/i.test(text))
+    : isFluidUser ||
+      mentionsNoni ||
+      isGreeting ||
+      (isOngoingConvo && lowerText.length >= 2);
 
   if (!shouldRespond) return;
 

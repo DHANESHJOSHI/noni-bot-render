@@ -1773,7 +1773,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
 const processedMessageIds = new Set();
 const recentCommandsMap = new Map();
 const girlInstaCooldownMap = new Map();
-const GIRLS_INSTA_COOLDOWN_MS = Number(process.env.GIRLS_INSTA_COOLDOWN_MS || 15 * 60 * 1000);
+const GIRLS_INSTA_COOLDOWN_MS = Number(process.env.GIRLS_INSTA_COOLDOWN_MS || 2 * 60 * 60 * 1000);
 const INSTAGRAM_FOLLOW_URL = "https://www.instagram.com/fluidislive";
 
 function hasGirlsRole(member) {
