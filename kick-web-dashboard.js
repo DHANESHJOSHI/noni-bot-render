@@ -624,8 +624,21 @@ function renderKickDashboardHtml() {
       setTimeout(() => { toast.style.display = 'none'; }, 4000);
     }
 
-    // Bookmarklet Code
-    const bookmarkletCode = "javascript:(async()=>{try{const c=document.cookie;const m=c.match(/session_token=([^;]+)/);const t=m?decodeURIComponent(m[1]):'';const res=await fetch('http://localhost:3050/api/kick/update-token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,cookie:c})});const d=await res.json();if(d.success){alert('🎉 Noni Kick Token Synced! Logged in as: @'+d.user.username);}else{alert('⚠️ Failed: '+(d.error||'Unknown'));}}catch(e){alert('Error: '+e.message);}})();";
+    // Bookmarklet Code (uses current dashboard origin so it works on Render and localhost)
+    const targetApiUrl = window.location.origin + '/api/kick/update-token';
+    const bookmarkletCode =
+      "javascript:(async()=>{try{" +
+      "if(!location.hostname.includes('kick.com')){alert('Pehle kick.com par jao aur login karo, phir ye bookmark click karo!');return;}" +
+      "const c=document.cookie;" +
+      "const m=c.match(/session_token=([^;]+)/);" +
+      "let t=m?decodeURIComponent(m[1]):'';" +
+      "if(!t){try{t=localStorage.getItem('session_token')||localStorage.getItem('auth_token')||localStorage.getItem('token')||'';}catch(_){}}" +
+      "if(!t){alert('session_token JS se read nahi ho paya (Kick HttpOnly cookie ho sakti hai). F12 -> Network se Authorization header copy karke dashboard me paste karein.');return;}" +
+      "const res=await fetch('" + targetApiUrl + "',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,cookie:c})});" +
+      "const txt=await res.text();" +
+      "let d;try{d=JSON.parse(txt);}catch(_){throw new Error('HTTP '+res.status+': '+txt.slice(0,120));}" +
+      "if(d.success){alert('🎉 Noni Kick Token Synced! Logged in as: @'+d.user.username);}else{alert('⚠️ Failed: '+(d.error||'Unknown'));}" +
+      "}catch(e){alert('Error: '+e.message);}})();";
     document.getElementById('bookmarkletLink').href = bookmarkletCode;
 
     function copyBookmarkletCode() {
