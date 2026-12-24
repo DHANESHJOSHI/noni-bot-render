@@ -88,6 +88,7 @@ let tokens = null;
 let activeLiveChatInstance = null;
 let currentChatId = null;
 let currentVideoId = null;
+let lastStreamSessionVideoId = null;
 let isConnecting = false;
 let streamConnectedTime = 0;
 let actualStreamStartTime = 0;
@@ -2006,8 +2007,13 @@ async function connectLiveStream() {
     let isCatchup = true;
 
     liveChat.on("start", async (liveId) => {
-      if (currentVideoId && currentVideoId !== liveId) {
+      if (lastStreamSessionVideoId !== liveId) {
+        console.log(`[LiveChat] 🌅 New daily stream session (${liveId}). Resetting seenChatters, mention caps, and strikes for fresh welcomes!`);
         seenChatters.clear();
+        noniMentionState.clear();
+        userStrikes.clear();
+        lastWelcomeTime = 0;
+        lastStreamSessionVideoId = liveId;
       }
       currentVideoId = liveId;
       streamConnectedTime = Date.now();
