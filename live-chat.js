@@ -128,6 +128,9 @@ const SOCIAL_BANNERS = [
 const COMMANDS_BANNER =
   "🤖 Commands try karo! !points (score dekho), !enter (giveaway), !rules (rules), !likes (likes), !commands (sabhi commands)! ✨🎮";
 
+const COOKIE_BANNER =
+  "If you're enjoying here, don't forget to subscribe and drop a like for a cookie guyss ❤️🍪";
+
 let bannerRotationIndex = 0;
 
 const WELCOME_TEMPLATES = [
@@ -1785,10 +1788,14 @@ function startWaterReminderInterval() {
     const elapsedMinutes = (now - lastWaterReminderTime) / (60 * 1000);
 
     // If chat is dead/inactive, do NOT blindly spam reminder!
-    const minWait = QUIET_CHAT_MODE ? 35 : 15;
-    const minMsgs = QUIET_CHAT_MODE ? 25 : 10;
+    const minWait = QUIET_CHAT_MODE ? 25 : 15;
+    const minMsgs = QUIET_CHAT_MODE ? 12 : 10;
     if (elapsedMinutes >= minWait && messagesSinceLastWater >= minMsgs) {
-      const msg = `💧 @FLUID IS LIVE Fluid mere pyare dost, thoda paani pi lo, stay hydrated! 🌸🥤`;
+      const hydrationMsgs = [
+        `💧 Stay hydrated guyss! Stream dekhte-dekhte thoda paani pi lo sab log, aur Fluid aap bhi paani pi lo! 🥤✨`,
+        `💧 Quick hydration check guyss! Paani ki bottle uthao aur ek sip le lo — stay hydrated squad! 🥤💙`,
+      ];
+      const msg = hydrationMsgs[Math.floor(Math.random() * hydrationMsgs.length)];
       console.log(`[Hydration] 💧 Posting chat-responsive water reminder (messages since last: ${messagesSinceLastWater})...`);
       lastWaterReminderTime = now;
       messagesSinceLastWater = 0;
@@ -1810,37 +1817,37 @@ function startBannerInterval() {
   lastBannerTime = Date.now();
   messagesSinceLastBanner = 0;
 
-  // Check every 60s; only post if at least 12 minutes elapsed AND at least 15 chat messages sent
+  // Check every 60s; only post if elapsed time AND chat message threshold are met
   bannerInterval = setInterval(async () => {
     if (!currentChatId) return;
     const now = Date.now();
     const elapsedMinutes = (now - lastBannerTime) / (60 * 1000);
 
-    const minWait = QUIET_CHAT_MODE ? 25 : 10;
-    const minMsgs = QUIET_CHAT_MODE ? 25 : 12;
+    const minWait = QUIET_CHAT_MODE ? 15 : 10;
+    const minMsgs = QUIET_CHAT_MODE ? 10 : 12;
     if (elapsedMinutes >= minWait && messagesSinceLastBanner >= minMsgs) {
-      let banner = "";
       const gaStats = getGiveawayStats();
-      const totalSlots = (QUIET_CHAT_MODE ? 5 : 6) + (gaStats.active ? 1 : 0);
-      const modIndex = bannerRotationIndex % totalSlots;
-      if (gaStats.active && modIndex === totalSlots - 1) {
-        banner = `🎁🔥 [${gaStats.prize} GIVEAWAY LIVE!] !enter likho (min ${gaStats.minMessages} msgs + Follow IG @fluidislive, Kick Fluidislive, YT & Discord) | !rules 🎟️`;
-      } else if (modIndex === 0) {
-        banner = getDynamicLikeGoalBanner();
-      } else if (!QUIET_CHAT_MODE && modIndex === 2) {
-        banner = FLUID_HOTTIE_PROMPTS[Math.floor(Math.random() * FLUID_HOTTIE_PROMPTS.length)];
-      } else if (modIndex === 1) {
-        banner = SOCIAL_BANNERS[1];
-      } else if (modIndex === 2 || modIndex === 3) {
-        banner = SOCIAL_BANNERS[2];
-      } else if ((QUIET_CHAT_MODE && modIndex === 4) || (!QUIET_CHAT_MODE && modIndex === 5)) {
-        banner = COMMANDS_BANNER;
-      } else {
-        banner = SOCIAL_BANNERS[3];
+      const banners = [
+        getDynamicLikeGoalBanner(),
+        COOKIE_BANNER,
+        SOCIAL_BANNERS[1], // Discord
+        SOCIAL_BANNERS[2], // Instagram
+        SOCIAL_BANNERS[3], // Kick
+        COMMANDS_BANNER,
+      ];
+      if (!QUIET_CHAT_MODE) {
+        banners.push(FLUID_HOTTIE_PROMPTS[Math.floor(Math.random() * FLUID_HOTTIE_PROMPTS.length)]);
       }
+      if (gaStats.active) {
+        banners.push(
+          `🎁🔥 [${gaStats.prize} GIVEAWAY LIVE!] !enter likho (min ${gaStats.minMessages} msgs + Follow IG @fluidislive, Kick Fluidislive, YT & Discord) | !rules 🎟️`
+        );
+      }
+      const modIndex = bannerRotationIndex % banners.length;
+      const banner = banners[modIndex];
       bannerRotationIndex++;
       lastBannerTime = now;
-      console.log(`[LiveChat] 📢 Posting chat-responsive banner (${modIndex + 1}/${totalSlots}, messages: ${messagesSinceLastBanner}): "${banner.slice(0, 45)}..."`);
+      console.log(`[LiveChat] 📢 Posting chat-responsive banner (${modIndex + 1}/${banners.length}, messages: ${messagesSinceLastBanner}): "${banner.slice(0, 45)}..."`);
       messagesSinceLastBanner = 0;
       await postChatMessage(currentChatId, banner);
     }
