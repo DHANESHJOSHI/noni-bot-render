@@ -1,0 +1,7 @@
+node_modules
+.git
+.env
+*.log
+failed_clips_cache.json
+posted_clips_cache.json
+youtube_stream_memory.json

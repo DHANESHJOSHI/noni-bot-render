@@ -1,0 +1,6 @@
+node_modules/
+.env
+*.log
+youtube_tokens.json
+kick_tokens.json
+cookies.txt

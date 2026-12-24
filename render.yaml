@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: noni-discord-bot
+    env: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: WORKER_BASE_URL
+        value: https://discord-music.techwithjoshi.in
+      - key: STREAM_ONLY_MODE
+        value: "true"
+      - key: ENABLE_CLIPPER
+        value: "false"
+      - key: ENABLE_AUDIO_LISTENER
+        value: "false"
+      - key: ADMIN_SECRET
+        sync: false
+      - key: DISCORD_BOT_TOKEN
+        sync: false
+      - key: REACTION_ROLES
+        sync: false
+      - key: RENDER_EXTERNAL_URL
+        sync: false
+      - key: YOUTUBE_COOKIES_BASE64
+        sync: false
+      - key: MONGODB_URI
+        sync: false
