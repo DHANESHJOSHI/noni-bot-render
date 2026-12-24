@@ -48,6 +48,7 @@ import {
   enterGiveaway,
   getGiveawayTicketSummary,
   getGiveawayStatusSummary,
+  getGiveawayStats,
   pickGiveawayWinner,
 } from "./stream-memory-game.js";
 import {
@@ -1761,8 +1762,12 @@ function startBannerInterval() {
     const minMsgs = QUIET_CHAT_MODE ? 25 : 12;
     if (elapsedMinutes >= minWait && messagesSinceLastBanner >= minMsgs) {
       let banner = "";
-      const modIndex = bannerRotationIndex % (QUIET_CHAT_MODE ? 4 : 5);
-      if (modIndex === 0) {
+      const gaStats = getGiveawayStats();
+      const totalSlots = (QUIET_CHAT_MODE ? 4 : 5) + (gaStats.active ? 1 : 0);
+      const modIndex = bannerRotationIndex % totalSlots;
+      if (gaStats.active && modIndex === totalSlots - 1) {
+        banner = `🎁🔥 [${gaStats.prize} GIVEAWAY LIVE!] !enter likho (min ${gaStats.minMessages} msgs + Follow IG @fluidislive, Kick Fluidislive, YT & Discord) | !rules 🎟️`;
+      } else if (modIndex === 0) {
         banner = getDynamicLikeGoalBanner();
       } else if (!QUIET_CHAT_MODE && modIndex === 2) {
         banner = FLUID_HOTTIE_PROMPTS[Math.floor(Math.random() * FLUID_HOTTIE_PROMPTS.length)];
@@ -1775,7 +1780,7 @@ function startBannerInterval() {
       }
       bannerRotationIndex++;
       lastBannerTime = now;
-      console.log(`[LiveChat] 📢 Posting chat-responsive banner (${modIndex + 1}/5, messages: ${messagesSinceLastBanner}): "${banner.slice(0, 45)}..."`);
+      console.log(`[LiveChat] 📢 Posting chat-responsive banner (${modIndex + 1}/${totalSlots}, messages: ${messagesSinceLastBanner}): "${banner.slice(0, 45)}..."`);
       messagesSinceLastBanner = 0;
       await postChatMessage(currentChatId, banner);
     }
