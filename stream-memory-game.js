@@ -20,9 +20,65 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { MongoClient } from "mongodb";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MEMORY_FILE = path.join(__dirname, "youtube_stream_memory.json");
+const GIVEAWAY_MONGO_DOC_ID = "noni_giveaway_state";
+let gaMongoDb = null;
+
+async function getGiveawayMongoDb() {
+  if (gaMongoDb) return gaMongoDb;
+  const uri = process.env.MONGODB_URI || "";
+  if (!uri) return null;
+  try {
+    const client = new MongoClient(uri, { maxPoolSize: 5, serverSelectionTimeoutMS: 5000 });
+    await client.connect();
+    gaMongoDb = client.db();
+    return gaMongoDb;
+  } catch (e) {
+    console.warn("[GiveawayMongo] Connect note:", e.message);
+    return null;
+  }
+}
+
+async function syncGiveawayFromMongo() {
+  try {
+    const db = await getGiveawayMongoDb();
+    if (!db) return;
+    const doc = await db.collection("youtube_clips").findOne({ _id: GIVEAWAY_MONGO_DOC_ID });
+    if (doc && doc.giveaway && typeof doc.giveaway === "object") {
+      // Only overwrite if Mongo copy is newer or local has no active giveaway
+      if ((doc.giveaway.startedAt || 0) >= (giveawayState.startedAt || 0)) {
+        giveawayState = {
+          active: Boolean(doc.giveaway.active),
+          prize: doc.giveaway.prize || "1000 VP",
+          minMessages: Number(doc.giveaway.minMessages || 3),
+          startedAt: Number(doc.giveaway.startedAt || 0),
+          entries: doc.giveaway.entries && typeof doc.giveaway.entries === "object" ? doc.giveaway.entries : {},
+          winners: Array.isArray(doc.giveaway.winners) ? doc.giveaway.winners : [],
+        };
+        console.log(`[GiveawayMongo] 🍃 Restored giveaway state (active=${giveawayState.active}, prize=${giveawayState.prize}, entries=${Object.keys(giveawayState.entries).length})`);
+      }
+    }
+  } catch (e) {
+    console.warn("[GiveawayMongo] Sync read note:", e.message);
+  }
+}
+
+function saveGiveawayToMongo() {
+  const snapshot = JSON.parse(JSON.stringify(giveawayState));
+  getGiveawayMongoDb()
+    .then((db) => {
+      if (!db) return;
+      return db.collection("youtube_clips").updateOne(
+        { _id: GIVEAWAY_MONGO_DOC_ID },
+        { $set: { type: "giveaway_state", giveaway: snapshot, updatedAt: new Date() } },
+        { upsert: true }
+      );
+    })
+    .catch((e) => console.warn("[GiveawayMongo] Save note:", e.message));
+}
 
 // In-Memory Storage
 // Primary Index: Immutable YouTube Channel ID (authorId, e.g. UCxxxxxx)
@@ -148,6 +204,7 @@ function persistToDisk() {
 
 // Initialize memory immediately on module load
 loadStreamMemory();
+syncGiveawayFromMongo();
 
 export function getViewerProfile(usernameOrId) {
   if (!usernameOrId) return null;
@@ -706,12 +763,14 @@ export function startGiveaway({ prize = "1000 VP", minMessages = 3 } = {}) {
     winners: giveawayState.winners || [],
   };
   saveStreamMemory(true);
+  saveGiveawayToMongo();
   return giveawayState;
 }
 
 export function stopGiveaway() {
   giveawayState.active = false;
   saveStreamMemory(true);
+  saveGiveawayToMongo();
   return getGiveawayStats();
 }
 
@@ -760,6 +819,7 @@ export function enterGiveaway(authorId, authorName) {
     enteredAt: alreadyEntered ? giveawayState.entries[key].enteredAt : Date.now(),
   };
   saveStreamMemory(true);
+  saveGiveawayToMongo();
 
   const stats = getGiveawayStats();
   return {
@@ -828,6 +888,7 @@ export function pickGiveawayWinner() {
   if (giveawayState.winners.length > 50) giveawayState.winners.shift();
   giveawayState.active = false;
   saveStreamMemory(true);
+  saveGiveawayToMongo();
 
   return {
     ok: true,

@@ -88,6 +88,10 @@ import {
   setViewerGender,
   getStreamMemoryStats,
   getSquadRankTitle,
+  startGiveaway,
+  stopGiveaway,
+  pickGiveawayWinner,
+  getGiveawayStats,
 } from "./stream-memory-game.js";
 import {
   getUserAccounts,
@@ -1431,6 +1435,60 @@ http
         res.end(JSON.stringify({ success: false, error: err.message }));
       }
       return;
+    }
+
+    // ── Giveaway Control Endpoints (Protected by ADMIN_SECRET) ────────────
+    if (req.url.startsWith("/api/giveaway")) {
+      const parsedUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+      const auth = req.headers.authorization || "";
+      const bearer = auth.replace("Bearer ", "").trim();
+      const qToken = parsedUrl.searchParams.get("token") || "";
+      if (bearer !== ADMIN_SECRET && qToken !== ADMIN_SECRET) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+      if (parsedUrl.pathname === "/api/giveaway/status") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: true, ...getGiveawayStats() }));
+        return;
+      }
+      if (parsedUrl.pathname === "/api/giveaway/start" && req.method === "POST") {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", async () => {
+          try {
+            const payload = JSON.parse(body || "{}");
+            const ga = startGiveaway({
+              prize: payload.prize || "1000 VP",
+              minMessages: payload.minMessages || 3,
+            });
+            const announceMsg = `🎁🔥 [${ga.prize} GIVEAWAY OPEN!] Active viewers chat me !enter likh kar join karein (min ${ga.minMessages} msgs zaroori, zyada Squad Points = zyada tickets up to 5x)! 🎟️✨`;
+            let chatPost = { sent: false };
+            if (payload.announce !== false) {
+              chatPost = await sendVoiceChatMessage(announceMsg).catch((e) => ({ success: false, reason: e.message }));
+            }
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ success: true, giveaway: getGiveawayStats(), announceMsg, chatPost }));
+          } catch (e) {
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ success: false, error: e.message }));
+          }
+        });
+        return;
+      }
+      if (parsedUrl.pathname === "/api/giveaway/stop" && req.method === "POST") {
+        const st = stopGiveaway();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: true, giveaway: st }));
+        return;
+      }
+      if (parsedUrl.pathname === "/api/giveaway/pick" && req.method === "POST") {
+        const win = pickGiveawayWinner();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: win.ok, result: win }));
+        return;
+      }
     }
 
     res.writeHead(200, { "Content-Type": "text/plain" });
