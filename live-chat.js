@@ -43,6 +43,12 @@ import {
   setViewerGender,
   getViewerIntel,
   getSquadRankTitle,
+  startGiveaway,
+  stopGiveaway,
+  enterGiveaway,
+  getGiveawayTicketSummary,
+  getGiveawayStatusSummary,
+  pickGiveawayWinner,
 } from "./stream-memory-game.js";
 import {
   getPlayerMatchHistory,
@@ -2190,6 +2196,119 @@ async function connectLiveStream() {
         if (currentChatId) {
           const lbReply = getTopLeaderboardSummary();
           await postChatMessage(currentChatId, lbReply);
+        }
+        return;
+      }
+
+      // ─── 🎁 Watch-Time / Activity Verified Giveaway (!giveaway, !enter, !tickets, !pickwinner) ──
+      const isGiveawayAdmin = Boolean(
+        cleanAuthor.toLowerCase() === "fluidislive" ||
+        cleanAuthor.toLowerCase().includes("fluid") ||
+        chatItem.author?.isChatOwner ||
+        chatItem.author?.isChatModerator
+      );
+
+      if (/^!(?:giveaway|ga)\b/i.test(text)) {
+        const arg = text.replace(/^!(?:giveaway|ga)\s*/i, "").trim();
+        if (/^start\b/i.test(arg)) {
+          if (!isGiveawayAdmin) {
+            if (currentChatId) await postChatMessage(currentChatId, `@${cleanAuthor} Giveaway sirf Fluid ya moderators start kar sakte hain! 🌸`);
+            return;
+          }
+          const prizeArg = arg.replace(/^start\s*/i, "").trim() || "1000 VP";
+          const ga = startGiveaway({ prize: prizeArg, minMessages: 3 });
+          if (currentChatId) {
+            await postChatMessage(
+              currentChatId,
+              `🎁🔥 [${ga.prize} GIVEAWAY OPEN!] Active viewers chat me !enter likh kar join karein (min ${ga.minMessages} msgs zaroori, zyada Squad Points = zyada tickets up to 5x)! 🎟️✨`
+            );
+          }
+          return;
+        }
+        if (/^(?:stop|close|end)\b/i.test(arg)) {
+          if (!isGiveawayAdmin) return;
+          const st = stopGiveaway();
+          if (currentChatId) {
+            await postChatMessage(
+              currentChatId,
+              `🎁 [${st.prize} GIVEAWAY CLOSED] Total Entries: ${st.totalEntries} (${st.totalTickets} tickets)! Ab !pickwinner se winner draw hoga! 🥁`
+            );
+          }
+          return;
+        }
+        if (/^(?:pick|winner|draw)\b/i.test(arg)) {
+          if (!isGiveawayAdmin) return;
+          const res = pickGiveawayWinner();
+          if (currentChatId) {
+            if (!res.ok) {
+              await postChatMessage(currentChatId, `🎁 Giveaway me abhi koi eligible entry nahi hai! Viewers !enter likhein.`);
+            } else {
+              await postChatMessage(
+                currentChatId,
+                `🎉🏆 CONGRATULATIONS @${res.winner.username}! Aapne ${res.prize} Giveaway jeet liya hai (${res.winner.tickets} tickets, ${res.winner.totalMessages} msgs, ${res.winner.points} pts)! Discord pe claim karo! 💖🔥`
+              );
+            }
+          }
+          return;
+        }
+        if (currentChatId) {
+          await postChatMessage(currentChatId, getGiveawayStatusSummary());
+        }
+        return;
+      }
+
+      if (/^!pickwinner\b/i.test(text)) {
+        if (!isGiveawayAdmin) {
+          if (currentChatId) await postChatMessage(currentChatId, `@${cleanAuthor} Winner sirf Fluid ya moderators draw kar sakte hain! 🌸`);
+          return;
+        }
+        const res = pickGiveawayWinner();
+        if (currentChatId) {
+          if (!res.ok) {
+            await postChatMessage(currentChatId, `🎁 Giveaway me abhi koi eligible entry nahi hai! Viewers !enter likhein.`);
+          } else {
+            await postChatMessage(
+              currentChatId,
+              `🎉🏆 CONGRATULATIONS @${res.winner.username}! Aapne ${res.prize} Giveaway jeet liya hai (${res.winner.tickets} tickets, ${res.winner.totalMessages} msgs, ${res.winner.points} pts)! Discord pe claim karo! 💖🔥`
+            );
+          }
+        }
+        return;
+      }
+
+      if (/^!(?:enter|join)\b/i.test(text)) {
+        const res = enterGiveaway(authorId, cleanAuthor);
+        if (currentChatId) {
+          if (res.ok) {
+            if (!res.alreadyEntered) {
+              await postChatMessage(
+                currentChatId,
+                `🎟️✅ @${cleanAuthor} aap ${res.prize} giveaway me ENTER ho gaye! Tickets: ${res.entry.tickets}x | Total Entries: ${res.totalEntries} 🔥`
+              );
+            } else {
+              await postChatMessage(
+                currentChatId,
+                `🎟️ @${cleanAuthor} aap pehle se entered ho (${res.entry.tickets}x tickets)! Total Entries: ${res.totalEntries} ✨`
+              );
+            }
+          } else if (res.reason === "not_enough_activity") {
+            await postChatMessage(
+              currentChatId,
+              `@${cleanAuthor} Giveaway join karne ke liye thoda aur chat me active raho (${res.currentMessages}/${res.minMessages} msgs complete karo, phir !enter likho)! 🌸`
+            );
+          } else {
+            await postChatMessage(
+              currentChatId,
+              `@${cleanAuthor} Abhi koi giveaway open nahi hai! Fluid ya mods jab !giveaway start karein tab !enter likhna! 🎁`
+            );
+          }
+        }
+        return;
+      }
+
+      if (/^!tickets?\b/i.test(text)) {
+        if (currentChatId) {
+          await postChatMessage(currentChatId, getGiveawayTicketSummary(authorId, cleanAuthor));
         }
         return;
       }

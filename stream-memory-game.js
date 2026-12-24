@@ -33,6 +33,16 @@ export const userProfiles = usernameToProfile; // Backward compatibility
 let isDirty = false;
 let saveDebounceTimer = null;
 
+// Persistent Giveaway State (Watch-Time / Activity Verified)
+export let giveawayState = {
+  active: false,
+  prize: "1000 VP",
+  minMessages: 3,
+  startedAt: 0,
+  entries: {},
+  winners: [],
+};
+
 // Ranks based on points
 const SQUAD_RANKS = [
   { min: 3000, title: "👑 Squad Legend" },
@@ -75,6 +85,16 @@ export function loadStreamMemory() {
           }
           usernameToProfile.set(key.toLowerCase(), val);
         }
+        if (data.giveaway && typeof data.giveaway === "object") {
+          giveawayState = {
+            active: Boolean(data.giveaway.active),
+            prize: data.giveaway.prize || "1000 VP",
+            minMessages: Number(data.giveaway.minMessages || 3),
+            startedAt: Number(data.giveaway.startedAt || 0),
+            entries: data.giveaway.entries && typeof data.giveaway.entries === "object" ? data.giveaway.entries : {},
+            winners: Array.isArray(data.giveaway.winners) ? data.giveaway.winners : [],
+          };
+        }
         console.log(`[StreamMemory] 🧠 Loaded ${channelIdToProfile.size} channels (${usernameToProfile.size} viewer aliases) from disk.`);
         return;
       }
@@ -113,10 +133,11 @@ function persistToDisk() {
     }
 
     const data = {
-      version: "2.2",
+      version: "2.3",
       lastSaved: new Date().toISOString(),
       totalUsers: Object.keys(usersObj).length,
       users: usersObj,
+      giveaway: giveawayState,
     };
     fs.writeFileSync(MEMORY_FILE, JSON.stringify(data, null, 2), "utf-8");
     isDirty = false;
@@ -660,6 +681,160 @@ export function getStreamMemoryStats() {
     genderBreakdown: { female, male, unknown },
     creatorCount: creators,
     recentViewers: recent,
+  };
+}
+
+// ─── 6. Watch-Time / Activity Verified Giveaway Engine ──────────────────────
+
+export function calculateGiveawayTickets(profile) {
+  const pts = Number(profile?.points || 0);
+  const msgs = Number(profile?.totalMessages || 0);
+  const bonusFromPts = Math.max(0, Math.floor((pts - 100) / 150));
+  const bonusFromMsgs = Math.floor(msgs / 15);
+  return Math.min(5, 1 + Math.max(bonusFromPts, bonusFromMsgs));
+}
+
+export function startGiveaway({ prize = "1000 VP", minMessages = 3 } = {}) {
+  const cleanPrize = String(prize || "1000 VP").trim() || "1000 VP";
+  const cleanMin = Math.max(1, Math.min(20, Number(minMessages) || 3));
+  giveawayState = {
+    active: true,
+    prize: cleanPrize,
+    minMessages: cleanMin,
+    startedAt: Date.now(),
+    entries: {},
+    winners: giveawayState.winners || [],
+  };
+  saveStreamMemory(true);
+  return giveawayState;
+}
+
+export function stopGiveaway() {
+  giveawayState.active = false;
+  saveStreamMemory(true);
+  return getGiveawayStats();
+}
+
+export function getGiveawayStats() {
+  const entriesList = Object.values(giveawayState.entries || {});
+  const totalTickets = entriesList.reduce((sum, e) => sum + (Number(e.tickets) || 1), 0);
+  return {
+    active: giveawayState.active,
+    prize: giveawayState.prize,
+    minMessages: giveawayState.minMessages,
+    totalEntries: entriesList.length,
+    totalTickets,
+    lastWinner: giveawayState.winners?.length ? giveawayState.winners[giveawayState.winners.length - 1] : null,
+  };
+}
+
+export function enterGiveaway(authorId, authorName) {
+  if (!giveawayState.active) {
+    return { ok: false, reason: "inactive", prize: giveawayState.prize };
+  }
+  const profile = getOrCreateUserProfile(authorId, authorName);
+  const key = profile.authorId || profile.username.toLowerCase();
+  const minMsgs = giveawayState.minMessages || 3;
+  const msgs = Number(profile.totalMessages || 0);
+
+  if (msgs < minMsgs) {
+    return {
+      ok: false,
+      reason: "not_enough_activity",
+      username: profile.username,
+      currentMessages: msgs,
+      minMessages: minMsgs,
+      prize: giveawayState.prize,
+    };
+  }
+
+  const tickets = calculateGiveawayTickets(profile);
+  const alreadyEntered = Boolean(giveawayState.entries[key]);
+  giveawayState.entries[key] = {
+    key,
+    authorId: profile.authorId || "",
+    username: profile.username,
+    tickets,
+    points: profile.points || 0,
+    totalMessages: msgs,
+    enteredAt: alreadyEntered ? giveawayState.entries[key].enteredAt : Date.now(),
+  };
+  saveStreamMemory(true);
+
+  const stats = getGiveawayStats();
+  return {
+    ok: true,
+    alreadyEntered,
+    entry: giveawayState.entries[key],
+    ...stats,
+  };
+}
+
+export function getGiveawayTicketSummary(authorId, authorName) {
+  const profile = getOrCreateUserProfile(authorId, authorName);
+  const key = profile.authorId || profile.username.toLowerCase();
+  const stats = getGiveawayStats();
+  const entry = giveawayState.entries[key];
+  if (!giveawayState.active) {
+    return `@${profile.username} Abhi koi active giveaway nahi chal raha. Next ${giveawayState.prize} giveaway start hone par !enter likhna! 🎁`;
+  }
+  if (!entry) {
+    const potentialTickets = calculateGiveawayTickets(profile);
+    return `@${profile.username} Aap abhi ${giveawayState.prize} giveaway me entered nahi ho! Chat me !enter likho (aapko ${potentialTickets} tickets milenge, min ${stats.minMessages} msgs zaroori hain). 🎟️`;
+  }
+  return `@${profile.username} Aap ${giveawayState.prize} giveaway me ENTERED ho! 🎟️ Tickets: ${entry.tickets} | Total Entries: ${stats.totalEntries} (${stats.totalTickets} tickets) 🔥`;
+}
+
+export function getGiveawayStatusSummary() {
+  const stats = getGiveawayStats();
+  if (!stats.active) {
+    if (stats.lastWinner) {
+      return `🎁 Last Giveaway (${stats.lastWinner.prize}) Winner: @${stats.lastWinner.username}! Naya giveaway start karne ke liye mods !giveaway start likhein. 🌸`;
+    }
+    return `🎁 Abhi koi giveaway open nahi hai! Fluid ya mods !giveaway start likh kar ${stats.prize} giveaway start kar sakte hain. ✨`;
+  }
+  return `🎁 [${stats.prize} GIVEAWAY LIVE] Entries: ${stats.totalEntries} | Total Tickets: ${stats.totalTickets} | Min Activity: ${stats.minMessages} msgs. Join karne ke liye !enter likho! 🎟️🔥`;
+}
+
+export function pickGiveawayWinner() {
+  const entriesList = Object.values(giveawayState.entries || {});
+  if (entriesList.length === 0) {
+    return { ok: false, reason: "no_entries", prize: giveawayState.prize };
+  }
+
+  const totalTickets = entriesList.reduce((sum, e) => sum + Math.max(1, Number(e.tickets) || 1), 0);
+  let roll = Math.random() * totalTickets;
+  let winner = entriesList[entriesList.length - 1];
+  for (const entry of entriesList) {
+    roll -= Math.max(1, Number(entry.tickets) || 1);
+    if (roll <= 0) {
+      winner = entry;
+      break;
+    }
+  }
+
+  const record = {
+    username: winner.username,
+    authorId: winner.authorId,
+    tickets: winner.tickets,
+    points: winner.points,
+    totalMessages: winner.totalMessages,
+    prize: giveawayState.prize,
+    pickedAt: Date.now(),
+  };
+
+  if (!Array.isArray(giveawayState.winners)) giveawayState.winners = [];
+  giveawayState.winners.push(record);
+  if (giveawayState.winners.length > 50) giveawayState.winners.shift();
+  giveawayState.active = false;
+  saveStreamMemory(true);
+
+  return {
+    ok: true,
+    winner: record,
+    totalEntries: entriesList.length,
+    totalTickets,
+    prize: record.prize,
   };
 }
 
