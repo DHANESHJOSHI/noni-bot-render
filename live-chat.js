@@ -23,7 +23,7 @@ import {
   stopStreamAudioListener,
   isAudioListenerActive,
 } from "./stream-audio-listener.js";
-import { generateNoniReply, getDynamicTopicChangeReply } from "./ai-engine.js";
+import { generateNoniReply, getDynamicTopicChangeReply, detectSelfPromoWithAI } from "./ai-engine.js";
 import {
   recordViewerActivity,
   formatViewerIntelligencePrompt,
@@ -783,6 +783,23 @@ export function isInsultingFluid(text) {
   }
 
   return false;
+}
+
+// ─── AI Self-Promotion Filter (Channel / Stream / YouTuber Clout Prevention) ─
+const SELF_PROMO_CANDIDATE_REGEX =
+  /\b(?:stream(?:ing|er|ers)?|live|youtuber|creator|channel|subscribe|sub4sub|sub\s*for\s*sub|follow\s*me|mera\s*(?:channel|yt|youtube|insta|video|stream|live|page|account)|my\s*(?:channel|yt|youtube|insta|video|stream|live|page|account)|(?:me|mai|main|hum|ham)\s*(?:bhi\s*)?(?:stream|live|youtuber|youtube|creator|channel|video|start\s*(?:kr|kar)|kr\s*ra|kar\s*ra|krra|krrha)|check\s*(?:out\s*)?my|promo(?:te)?|collab|shorts?|reels?|upload|twitch\.tv|kick\.com|youtu\.be|youtube\.com)\b/i;
+const PROMO_URL_REGEX = /(?:https?:\/\/|www\.|[a-z0-9-]+\.(?:com|in|tv|gg|ly|me)\b)/i;
+
+export function looksLikeSelfPromoCandidate(text) {
+  if (!text) return false;
+  const trimmed = text.trim();
+  if (trimmed.length < 6 || /^!/.test(trimmed)) return false;
+  // Exempt direct confirmations of following Fluid's own handles
+  if (/\bfluidislive\b|\bdiscord\.gg\/auhn\w+/i.test(trimmed) && !/\b(?:me|mai|main)\s*bhi\b/i.test(trimmed)) {
+    return false;
+  }
+  if (PROMO_URL_REGEX.test(trimmed)) return true;
+  return SELF_PROMO_CANDIDATE_REGEX.test(trimmed);
 }
 
 // ─── Random Flirty Fluid Hottie Prompts & Reactions ─────────────────────────
@@ -2505,6 +2522,35 @@ async function connectLiveStream() {
           }
         }
         return; // Do not process or reply further
+      }
+
+      // ─── 1c. AI Self-Promotion Moderator (Channel / Stream / YouTuber Promo) ─
+      if (!isModOrOwner && looksLikeSelfPromoCandidate(text)) {
+        const promoVerdict = await detectSelfPromoWithAI(text, cleanAuthor);
+        if (promoVerdict.isPromo) {
+          console.warn(`[Moderation] 📢 AI Self-Promo detected from @${cleanAuthor} (${promoVerdict.reason}): "${text}". Deleting...`);
+          await deleteChatMessage(chatItem.id);
+
+          const strikes = (userStrikes.get(authorId) || 0) + 1;
+          userStrikes.set(authorId, strikes);
+
+          if (currentChatId) {
+            if (strikes === 1) {
+              await postChatMessage(
+                currentChatId,
+                `@${cleanAuthor} Chat me apni stream ya channel promote karna allow nahi hai! Message delete kar diya hai, please rules follow karein. 🚫🎙️`
+              );
+            } else {
+              console.warn(`[Moderation] ⛔ User @${cleanAuthor} reached strike ${strikes} for self-promo. Timing out for 5 minutes.`);
+              await timeoutChatUser(currentChatId, authorId, 300);
+              await postChatMessage(
+                currentChatId,
+                `@${cleanAuthor} baar-baar self-promotion allow nahi hai! 5 minute ka timeout diya gaya hai. ⛔🚫`
+              );
+            }
+          }
+          return; // Do not process or reply further
+        }
       }
 
       const hasExplicitNoniName =

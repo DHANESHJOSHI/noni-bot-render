@@ -407,3 +407,120 @@ export async function generateNoniReply({ userId, username, message, channelId, 
 
   return reply;
 }
+
+const SELF_PROMO_SYSTEM_PROMPT = `You are a strict live-stream chat moderator for gamer streamer "Fluid" (@fluidislive).
+Decide whether the viewer's message is SELF-PROMOTION / creator clout-chasing (talking about running/starting their own stream or YouTube/Kick/Twitch channel, claiming to be a YouTuber/streamer/creator, asking people to watch/subscribe/follow/check out their channel/videos/socials, sub4sub, or dropping non-Fluid promo links).
+
+Reply ONLY with raw JSON: {"isPromo":true,"reason":"short"} or {"isPromo":false,"reason":"short"}.
+
+isPromo = true examples:
+- "me bhi stream krra hu" / "mai bhi live aa raha hu" / "aaj se stream start krra hu"
+- "me bhi youtuber hu" / "i am also a gamer youtuber / streamer"
+- "mera channel dekhlo" / "please support & subscribe my channel" / "follow my insta"
+- "maine new video/shorts dala hai dekho" / "sub4sub"
+
+isPromo = false examples:
+- Praising or asking about Fluid's stream ("fluid kab live aaya", "stream lag ho raha", "op stream")
+- Confirming they followed Fluid ("instagram pe follow krliya @fluidislive", "discord join krliya", "kick follow done")
+- Casual game talk ("match start krra hu", "valorant khelte hai", "youtube chat slow hai").`;
+
+/**
+ * AI classifier for detecting subtle Hinglish/English self-promotion in live chat.
+ * Returns { isPromo: boolean, reason: string } and fails open (false) if AI is unreachable.
+ */
+export async function detectSelfPromoWithAI(message, username = "viewer") {
+  const cleanMsg = (message || "").trim();
+  if (!cleanMsg) return { isPromo: false, reason: "empty" };
+
+  const userPrompt = `Viewer @${username} wrote: "${cleanMsg}"`;
+
+  const parseVerdict = (raw) => {
+    if (!raw) return null;
+    const stripped = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/```json|```/gi, "").trim();
+    const jsonMatch = stripped.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (typeof parsed.isPromo === "boolean") {
+          return { isPromo: parsed.isPromo, reason: String(parsed.reason || "ai") };
+        }
+      } catch {}
+    }
+    if (/"isPromo"\s*:\s*true/i.test(stripped) || /^yes\b/i.test(stripped)) {
+      return { isPromo: true, reason: "ai_text_yes" };
+    }
+    if (/"isPromo"\s*:\s*false/i.test(stripped) || /^no\b/i.test(stripped)) {
+      return { isPromo: false, reason: "ai_text_no" };
+    }
+    return null;
+  };
+
+  // 1. Primary: Groq (ultra-fast LPU)
+  if (GROQ_API_KEY) {
+    for (const model of ["llama-3.1-8b-instant", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      try {
+        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${GROQ_API_KEY}`,
+            "User-Agent": "NoniDiscordBot/1.0",
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: SELF_PROMO_SYSTEM_PROMPT },
+              { role: "user", content: userPrompt },
+            ],
+            max_tokens: 60,
+            temperature: 0,
+          }),
+        });
+        clearTimeout(timeout);
+        if (res.ok) {
+          const data = await res.json();
+          const verdict = parseVerdict(data.choices?.[0]?.message?.content);
+          if (verdict) return verdict;
+        }
+      } catch {
+        clearTimeout(timeout);
+      }
+    }
+  }
+
+  // 2. Fallback: Gemini Flash-Lite
+  if (GEMINI_API_KEY) {
+    for (const model of ["gemini-2.5-flash-lite", "gemini-2.5-flash"]) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: SELF_PROMO_SYSTEM_PROMPT }] },
+              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+              generationConfig: { maxOutputTokens: 80, temperature: 0 },
+            }),
+          }
+        );
+        clearTimeout(timeout);
+        if (res.ok) {
+          const data = await res.json();
+          const verdict = parseVerdict(data.candidates?.[0]?.content?.parts?.[0]?.text);
+          if (verdict) return verdict;
+        }
+      } catch {
+        clearTimeout(timeout);
+      }
+    }
+  }
+
+  return { isPromo: false, reason: "ai_unavailable" };
+}
