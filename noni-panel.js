@@ -613,8 +613,22 @@ function renderNoniPanelHtml() {
       showApp(false);
     }
     function log(obj) {
-      logEl.textContent = typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+      const ts = new Date().toLocaleTimeString();
+      const line = "[" + ts + "] " + (typeof obj === "string" ? obj : JSON.stringify(obj, null, 2));
+      const history = JSON.parse(localStorage.getItem("noni_action_log_history") || "[]");
+      history.push(line);
+      while (history.length > 30) history.shift();
+      localStorage.setItem("noni_action_log_history", JSON.stringify(history));
+      logEl.textContent = history.join("\\n\\n");
+      logEl.scrollTop = logEl.scrollHeight;
     }
+    (function initActionLog() {
+      const history = JSON.parse(localStorage.getItem("noni_action_log_history") || "[]");
+      if (history.length) {
+        logEl.textContent = history.join("\\n\\n");
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+    })();
     async function api(path, opts = {}) {
       const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
       const pass = getPass();
@@ -646,7 +660,11 @@ function renderNoniPanelHtml() {
         const yt = d.youtube || {};
         const ytBadge = document.getElementById("ytBadge");
         ytBadge.className = "pill " + (yt.isLive ? "ok" : yt.listening ? "warn" : "bad");
-        ytBadge.textContent = yt.isLive ? "LIVE & POSTING" : yt.listening ? "LISTENING (NO CHAT ID)" : "IDLE / OFFLINE";
+        ytBadge.textContent = yt.isLive
+          ? "LIVE & POSTING" + (yt.transport ? " (" + yt.transport + ")" : "")
+          : yt.listening
+            ? "LISTENING (NO CHAT ID)"
+            : "IDLE / OFFLINE";
         document.getElementById("ytInfo").innerHTML =
           "<b>Video ID:</b> " + (yt.videoId || "none") + "<br>" +
           "<b>Chat ID:</b> " + (yt.chatId ? "Ready" : "Missing") + "<br>" +
