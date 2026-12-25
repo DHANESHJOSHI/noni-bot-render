@@ -37,7 +37,7 @@ import {
 import { getRuntimeLogs, getServerBuildInfo } from "./runtime-logs.js";
 
 const DEFAULT_INTRO_MSG =
-  `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh "noni hello" likho! 🎮🔥`;
+  `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh noni hello likho! 🎮🔥`;
 
 /**
  * Shared activation helper used by Discord (/golive, !golive) and Web Panel (/api/panel/golive).

@@ -5822,7 +5822,9 @@ async function pollYouTubeLive() {
     if (!channel) return;
 
     // ─── 1. Live Stream Started (Broadcasting NOW) ───
-    setYouTubeLiveState(isLiveNow, isLiveNow ? videoId : null);
+    if (isLiveNow || !getLiveChatStatus().listening) {
+      setYouTubeLiveState(isLiveNow, isLiveNow ? videoId : null);
+    }
     if (isLiveNow) {
       wakeLiveChatEngine();
       wakeClipperDaemon();

@@ -2150,7 +2150,7 @@ function startOfficialApiChatPoller(videoId, chatId) {
         }
       }
 
-      const waitMs = Math.max(12000, Number(data.pollingIntervalMillis || 12000));
+      const waitMs = Math.max(8000, Number(data.pollingIntervalMillis || 8000));
       apiChatPollTimer = setTimeout(pollOnce, waitMs);
     } catch (err) {
       console.warn("[LiveChat] API poller exception:", err.message);
@@ -2200,7 +2200,7 @@ async function triggerLiveBroadcastStartForVideo(liveId, { announce = false, cus
           const startQuote = await fetchFreshCreativeContent("start", "Fluid");
           await postChatMessage(
             currentChatId,
-            `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! "${startQuote}" Baat karni ho toh "noni hello" likho! 🎮🔥`
+            `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! ${startQuote} Baat karni ho toh noni hello likho! 🎮🔥`
           );
         }
       } catch (quoteErr) {
@@ -2485,10 +2485,12 @@ async function connectLiveStream({
       lastConnectError = msg;
 
       if (msg.includes("429") && (currentVideoId || targetVideoId)) {
+        if (apiChatPollTimer) return;
         const fallbackVid = currentVideoId || targetVideoId;
         const chatId = currentChatId || (await fetchActiveLiveChatId(fallbackVid));
         if (chatId) {
           console.warn(`[LiveChat] ⚡ Innertube hit 429 mid-stream. Switching to Official YouTube Data API Chat Poller!`);
+          liveChat.removeAllListeners();
           try { liveChat.stop(); } catch (_) {}
           activeLiveChatInstance = null;
           startOfficialApiChatPoller(fallbackVid, chatId);
@@ -3675,7 +3677,7 @@ export async function wakeLiveChatEngine(options = {}) {
     if (announce && currentChatId) {
       const msg =
         customMessage ||
-        `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh "noni hello" likho! 🎮🔥`;
+        `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh noni hello likho! 🎮🔥`;
       await postChatMessage(currentChatId, msg);
       postedIntro = true;
     }
