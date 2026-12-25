@@ -37,6 +37,8 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import "dotenv/config";
+import { initRuntimeLogCapture } from "./runtime-logs.js";
+initRuntimeLogCapture();
 import { MongoClient } from "mongodb";
 import {
   startClipperDaemon,

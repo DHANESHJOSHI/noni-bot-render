@@ -1,12 +1,16 @@
 /**
  * noni-panel.js
- * Unified Web Control Panel & Stream Activation Engine for Noni (YouTube + Kick + Giveaway).
+ * Unified Common Control Panel & Stream Activation Engine for Noni
+ * (YouTube + Kick + Live Runtime Logs + Render Deploy Status + Giveaway).
+ *
  * Routes:
- *   - GET  /panel                         -> Password-gated Noni Control Panel UI
- *   - GET  /api/panel/status              -> Aggregated YT, Kick, StreamGate & Giveaway status (Auth required)
- *   - POST /api/panel/golive              -> Force-wake & post "Main aa gayi" intro to YT and/or Kick (Auth required)
- *   - POST /api/panel/say                 -> Send custom message to YT, Kick, or Both (Auth required)
- *   - POST /api/panel/giveaway/:action    -> Start / Stop / Pick Winner for Giveaway (Auth required)
+ *   - GET  /panel                         -> Password-gated Common Control Panel UI
+ *   - GET  /api/panel/status              -> Aggregated YT, Kick, StreamGate, Giveaway & Build status
+ *   - GET  /api/panel/logs                -> Live Node runtime logs + Kick logs
+ *   - GET  /api/panel/deploys             -> Render Deploy status (uses RENDER_API_KEY + RENDER_SERVICE_ID if configured)
+ *   - POST /api/panel/golive              -> Force-wake & post "Main aa gayi" intro to YT and/or Kick
+ *   - POST /api/panel/say                 -> Send custom message to YT, Kick, or Both
+ *   - POST /api/panel/giveaway/:action    -> Start / Stop / Pick Winner for Giveaway
  */
 
 import {
@@ -30,6 +34,7 @@ import {
   stopGiveaway,
   pickGiveawayWinner,
 } from "./stream-memory-game.js";
+import { getRuntimeLogs, getServerBuildInfo } from "./runtime-logs.js";
 
 const DEFAULT_INTRO_MSG =
   `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh "noni hello" likho! 🎮🔥`;
@@ -118,6 +123,54 @@ function isAuthorized(req, urlObj, panelPassword) {
   return bearer === expected || headerPass === expected || qToken === expected;
 }
 
+async function fetchRenderDeploys() {
+  const apiKey = process.env.RENDER_API_KEY;
+  const serviceId = process.env.RENDER_SERVICE_ID;
+  const build = getServerBuildInfo();
+
+  if (!apiKey || !serviceId) {
+    return {
+      configured: false,
+      build,
+      deploys: [],
+      note: "Render Deploy list live dekhne ke liye Render Dashboard -> Environment me RENDER_API_KEY add karein (RENDER_SERVICE_ID Render khud inject karta hai).",
+    };
+  }
+
+  try {
+    const res = await fetch(`https://api.render.com/v1/services/${encodeURIComponent(serviceId)}/deploys?limit=6`, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+    });
+    if (!res.ok) {
+      return {
+        configured: true,
+        build,
+        deploys: [],
+        error: `Render API HTTP ${res.status}`,
+      };
+    }
+    const raw = await res.json();
+    const deploys = (Array.isArray(raw) ? raw : []).map((entry) => {
+      const d = entry.deploy || entry;
+      return {
+        id: d.id,
+        status: d.status,
+        trigger: d.trigger,
+        commitId: d.commit?.id ? d.commit.id.slice(0, 7) : null,
+        commitMessage: d.commit?.message || "",
+        createdAt: d.createdAt,
+        finishedAt: d.finishedAt,
+      };
+    });
+    return { configured: true, build, deploys };
+  } catch (err) {
+    return { configured: true, build, deploys: [], error: err.message };
+  }
+}
+
 export async function handleNoniPanelRequest(req, res, { panelPassword = "" } = {}) {
   const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   const pathname = urlObj.pathname;
@@ -158,6 +211,7 @@ export async function handleNoniPanelRequest(req, res, { panelPassword = "" } = 
       res.end(
         JSON.stringify({
           success: true,
+          build: getServerBuildInfo(),
           youtube: yt,
           kick: {
             connected: kick.connected,
@@ -178,6 +232,31 @@ export async function handleNoniPanelRequest(req, res, { panelPassword = "" } = 
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ success: false, error: err.message }));
     }
+    return true;
+  }
+
+  if (req.method === "GET" && pathname === "/api/panel/logs") {
+    try {
+      const limit = Number(urlObj.searchParams.get("limit") || 150);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          success: true,
+          build: getServerBuildInfo(),
+          logs: getRuntimeLogs(limit),
+        })
+      );
+    } catch (err) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+    return true;
+  }
+
+  if (req.method === "GET" && pathname === "/api/panel/deploys") {
+    const info = await fetchRenderDeploys();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ success: true, ...info }));
     return true;
   }
 
@@ -269,7 +348,7 @@ function renderNoniPanelHtml() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Noni Live Control Panel • YT + Kick</title>
+  <title>Noni Common Control Panel • YT + Kick + Render Logs</title>
   <style>
     :root {
       --bg: #0b0e14;
@@ -292,7 +371,7 @@ function renderNoniPanelHtml() {
       display: flex;
       justify-content: center;
     }
-    .wrap { width: 100%; max-width: 820px; display: flex; flex-direction: column; gap: 16px; }
+    .wrap { width: 100%; max-width: 960px; display: flex; flex-direction: column; gap: 16px; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -303,7 +382,7 @@ function renderNoniPanelHtml() {
     h2 { font-size: 16px; margin-bottom: 12px; color: #fff; }
     .sub { font-size: 13px; color: var(--muted); }
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
     input, select, textarea {
       width: 100%;
       background: #0a0d13;
@@ -315,7 +394,7 @@ function renderNoniPanelHtml() {
       outline: none;
     }
     input:focus, select:focus, textarea:focus { border-color: var(--accent); }
-    button {
+    button, a.btn {
       background: var(--accent);
       color: #fff;
       border: none;
@@ -324,9 +403,11 @@ function renderNoniPanelHtml() {
       font-weight: 700;
       cursor: pointer;
       font-size: 14px;
+      text-decoration: none;
+      display: inline-block;
     }
-    button:hover { opacity: 0.92; }
-    button.sec { background: #1f2937; }
+    button:hover, a.btn:hover { opacity: 0.92; }
+    button.sec, a.btn.sec { background: #1f2937; }
     button.green { background: var(--green); color: #052e16; }
     button.red { background: var(--red); }
     .pill {
@@ -344,25 +425,37 @@ function renderNoniPanelHtml() {
     .kv b { color: #e5e7eb; }
     .hidden { display: none !important; }
     pre {
-      background: #0a0d13;
+      background: #070a0f;
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 12px;
       font-size: 12px;
+      line-height: 1.5;
       color: #cbd5e1;
       overflow-x: auto;
       white-space: pre-wrap;
+      max-height: 360px;
+      overflow-y: auto;
     }
+    .deploy-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .deploy-item:last-child { border-bottom: none; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div id="loginCard" class="card" style="max-width:440px; margin: 60px auto; width:100%;">
-      <h1>🔒 Noni Panel Login</h1>
+      <h1>🔒 Noni Common Panel</h1>
       <p class="sub" style="margin: 6px 0 14px;">Sirf Fluid ke liye — password daal ke panel unlock karein.</p>
       <div class="row">
         <input id="secret" type="password" placeholder="Enter Panel Password" onkeydown="if(event.key==='Enter')login()" />
-        <button onclick="login()" style="width:100%;">🔓 Unlock Noni Panel</button>
+        <button onclick="login()" style="width:100%;">🔓 Unlock Common Panel</button>
       </div>
       <div id="loginErr" class="sub" style="color:#f87171; margin-top:10px;"></div>
     </div>
@@ -371,14 +464,17 @@ function renderNoniPanelHtml() {
       <div class="card">
         <div class="row" style="justify-content: space-between;">
           <div>
-            <h1>🌸 Noni Live Control Panel</h1>
-            <div class="sub">One-click YouTube + Kick activation, live chat intro, and giveaway controls</div>
+            <h1>🌸 Noni Common Control Panel</h1>
+            <div class="sub">YouTube + Kick + Live Render Console Logs + Deploy Tracker + Giveaway</div>
           </div>
           <div class="row">
-            <button class="sec" onclick="loadStatus()">🔄 Refresh</button>
+            <a class="btn sec" href="/kick" target="_blank">🟢 Kick Token Panel</a>
+            <a class="btn sec" href="/playlist" target="_blank">🎵 Music Panel</a>
+            <button class="sec" onclick="refreshAll()">🔄 Refresh All</button>
             <button class="red" onclick="logout()">🔒 Lock</button>
           </div>
         </div>
+        <div id="buildMeta" class="kv" style="margin-top:10px;">Loading build info...</div>
       </div>
 
       <div class="grid">
@@ -431,6 +527,33 @@ function renderNoniPanelHtml() {
       </div>
 
       <div class="card">
+        <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+          <h2 style="margin:0;">📜 Live Render Runtime Logs (Auto-refresh 5s)</h2>
+          <div class="row">
+            <select id="logFilter" style="width: 150px;" onchange="renderLogs()">
+              <option value="ALL">All Logs</option>
+              <option value="LiveChat">YouTube Only</option>
+              <option value="Kick">Kick Only</option>
+              <option value="ERROR">Errors Only</option>
+            </select>
+            <label class="sub" style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="autoLogs" type="checkbox" checked style="width:auto;" /> Live 5s
+            </label>
+            <button class="sec" onclick="loadLogs()">Refresh Logs</button>
+          </div>
+        </div>
+        <pre id="runtimeLogs">Loading logs...</pre>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+          <h2 style="margin:0;">🚢 Render Deploys Status</h2>
+          <button class="sec" onclick="loadDeploys()">Check Deploys</button>
+        </div>
+        <div id="deploysBox" class="kv">Loading deploy status...</div>
+      </div>
+
+      <div class="card">
         <h2>🎁 Giveaway Controls</h2>
         <div id="gaInfo" class="kv" style="margin-bottom: 10px;">—</div>
         <div class="row">
@@ -442,8 +565,8 @@ function renderNoniPanelHtml() {
       </div>
 
       <div class="card">
-        <h2>📋 Action Log</h2>
-        <pre id="log">Ready.</pre>
+        <h2>📋 Action Output</h2>
+        <pre id="log" style="max-height: 180px;">Ready.</pre>
       </div>
     </div>
   </div>
@@ -454,6 +577,8 @@ function renderNoniPanelHtml() {
     const appEl = document.getElementById("app");
     const loginErr = document.getElementById("loginErr");
     const logEl = document.getElementById("log");
+    let cachedLogs = [];
+    let pollTimer = null;
 
     function getPass() {
       return localStorage.getItem("noni_panel_password") || "";
@@ -461,13 +586,21 @@ function renderNoniPanelHtml() {
     function showApp(unlocked) {
       loginCard.classList.toggle("hidden", unlocked);
       appEl.classList.toggle("hidden", !unlocked);
+      if (unlocked && !pollTimer) {
+        pollTimer = setInterval(() => {
+          if (document.getElementById("autoLogs").checked) loadLogs();
+        }, 5000);
+      } else if (!unlocked && pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
     }
     async function login() {
       loginErr.textContent = "";
       const p = secretEl.value.trim();
       if (!p) { loginErr.textContent = "Password enter karo."; return; }
       localStorage.setItem("noni_panel_password", p);
-      const ok = await loadStatus(true);
+      const ok = await refreshAll(true);
       if (!ok) {
         localStorage.removeItem("noni_panel_password");
         showApp(false);
@@ -491,10 +624,25 @@ function renderNoniPanelHtml() {
       if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
       return data;
     }
+    function fmtUptime(sec) {
+      const s = Number(sec || 0);
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      return h + "h " + m + "m " + r + "s";
+    }
     async function loadStatus(isLoginAttempt = false) {
       try {
         const d = await api("/api/panel/status");
         showApp(true);
+
+        const b = d.build || {};
+        document.getElementById("buildMeta").innerHTML =
+          "<b>Running Commit:</b> <code>" + (b.renderCommit ? b.renderCommit.slice(0, 7) : "local/unknown") + "</code>" +
+          " | <b>Uptime:</b> " + fmtUptime(b.uptimeSec) +
+          " | <b>Started:</b> " + (b.startedAtIso || "—") +
+          " | <b>Node:</b> " + (b.nodeVersion || "");
+
         const yt = d.youtube || {};
         const ytBadge = document.getElementById("ytBadge");
         ytBadge.className = "pill " + (yt.isLive ? "ok" : yt.listening ? "warn" : "bad");
@@ -514,7 +662,7 @@ function renderNoniPanelHtml() {
         document.getElementById("kickInfo").innerHTML =
           "<b>Channel:</b> " + (k.channelSlug || "fluidislive") + " (" + (k.isLive ? "LIVE" : "Offline") + ")<br>" +
           "<b>Bot:</b> @" + (k.botUsername || "Noni_Ai") + "<br>" +
-          "<b>Token Valid:</b> " + (k.tokenValid ? "✅ Yes" : "❌ Invalid") + "<br>" +
+          "<b>Token Valid:</b> " + (k.tokenValid ? "✅ Yes (use Kick Panel if expired)" : "❌ Invalid — sync on /kick") + "<br>" +
           "<b>WS State:</b> " + (k.wsDiagnostic || "unknown") + "<br>" +
           "<b>WS Error:</b> " + (k.wsError || "none");
 
@@ -522,12 +670,61 @@ function renderNoniPanelHtml() {
         document.getElementById("gaInfo").innerHTML =
           "<b>Active:</b> " + (g.active ? "✅ YES" : "No") + " | <b>Prize:</b> " + (g.prize || "1000 VP") +
           " | <b>Entries:</b> " + (g.totalEntries || 0) + " (" + (g.totalTickets || 0) + " tickets)";
-        log("Status refreshed.");
         return true;
       } catch (e) {
         if (!isLoginAttempt) log("Error: " + e.message);
         return false;
       }
+    }
+    function renderLogs() {
+      const f = document.getElementById("logFilter").value;
+      const box = document.getElementById("runtimeLogs");
+      const filtered = cachedLogs.filter((l) => {
+        if (f === "ALL") return true;
+        if (f === "ERROR") return l.level === "ERROR" || l.level === "WARN";
+        return l.text.toLowerCase().includes(f.toLowerCase());
+      });
+      box.textContent = filtered.map((l) => "[" + l.ts + "] [" + l.level + "] " + l.text).join("\\n") || "No matching logs yet.";
+      box.scrollTop = box.scrollHeight;
+    }
+    async function loadLogs() {
+      try {
+        const d = await api("/api/panel/logs?limit=200");
+        cachedLogs = d.logs || [];
+        renderLogs();
+      } catch (e) {}
+    }
+    async function loadDeploys() {
+      const box = document.getElementById("deploysBox");
+      try {
+        const d = await api("/api/panel/deploys");
+        if (!d.configured) {
+          box.innerHTML =
+            "<b>Current Commit:</b> <code>" + (d.build?.renderCommit ? d.build.renderCommit.slice(0, 7) : "unknown") + "</code><br>" +
+            "<span class='sub'>" + (d.note || "Render API key not configured.") + "</span>";
+          return;
+        }
+        if (d.error) {
+          box.innerHTML = "<span style='color:#f87171'>" + d.error + "</span>";
+          return;
+        }
+        box.innerHTML = (d.deploys || []).map((dep) => {
+          const cls = dep.status === "live" ? "ok" : dep.status.includes("fail") ? "bad" : "warn";
+          return "<div class='deploy-item'><div><code>" + (dep.commitId || "—") + "</code> " +
+            (dep.commitMessage || "").slice(0, 65) +
+            "</div><div><span class='pill " + cls + "'>" + dep.status + "</span></div></div>";
+        }).join("") || "No deploys found.";
+      } catch (e) {
+        box.textContent = "Deploy check error: " + e.message;
+      }
+    }
+    async function refreshAll(isLoginAttempt = false) {
+      const ok = await loadStatus(isLoginAttempt);
+      if (ok) {
+        loadLogs();
+        loadDeploys();
+      }
+      return ok;
     }
     async function goLive() {
       log("Activating Noni on stream...");
@@ -541,7 +738,7 @@ function renderNoniPanelHtml() {
           }),
         });
         log(res);
-        loadStatus();
+        refreshAll();
       } catch (e) { log("Error: " + e.message); }
     }
     async function sendSay() {
@@ -555,6 +752,7 @@ function renderNoniPanelHtml() {
         });
         document.getElementById("sayText").value = "";
         log(res);
+        loadLogs();
       } catch (e) { log("Error: " + e.message); }
     }
     async function gaAction(action) {
@@ -567,7 +765,7 @@ function renderNoniPanelHtml() {
     }
 
     if (getPass()) {
-      loadStatus(true).then((ok) => { if (!ok) showApp(false); });
+      refreshAll(true).then((ok) => { if (!ok) showApp(false); });
     } else {
       showApp(false);
     }
