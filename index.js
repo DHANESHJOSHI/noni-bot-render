@@ -68,6 +68,7 @@ import {
 } from "./user-playlist-db.js";
 import { handleMusicDashboardRequest } from "./music-web-dashboard.js";
 import { handleKickDashboardRequest } from "./kick-web-dashboard.js";
+import { handleNoniPanelRequest, activateNoniOnStreams } from "./noni-panel.js";
 import {
   startLiveChatEngine,
   wakeLiveChatEngine,
@@ -142,6 +143,51 @@ import {
 } from "./valorant-lineups.js";
 import { VEG_DISHES, getRandomVegDish } from "./veg_food_db.js";
 import { handleBusinessLeadsQuery } from "./business-leads.js";
+
+function canControlStreamNoni(member, user) {
+  if (!user) return false;
+  if (user.id === "552784702600118283") return true;
+  if ((user.username || "").toLowerCase().includes("fluid")) return true;
+  return Boolean(
+    member?.permissions?.has(PermissionFlagsBits.Administrator) ||
+      member?.permissions?.has(PermissionFlagsBits.ManageGuild)
+  );
+}
+
+function buildGoLiveEmbed(res) {
+  const yt = res.youtube;
+  const k = res.kick;
+  const lines = [];
+
+  if (yt) {
+    const ytIcon = yt.ok && yt.chatId ? "🟢" : yt.ok ? "🟡" : "🔴";
+    const ytState = yt.ok
+      ? yt.chatId
+        ? `Active & Chat Ready (\`${yt.videoId || "live"}\`)`
+        : `Listening, par Chat ID missing (${yt.tokenError || "YOUTUBE_TOKENS_JSON check karo"})`
+      : `Not Connected (${yt.error || "Stream offline / URL paste karo"})`;
+    lines.push(`${ytIcon} **YouTube:** ${ytState}`);
+  }
+  if (k) {
+    const kIcon = k.connected ? "🟢" : k.connecting ? "🟡" : "🔴";
+    const kState = k.connected
+      ? `Active & Chat Ready (\`room ${k.chatroomId}\`)`
+      : k.connecting
+        ? `Connecting... (${k.wsDiagnostic || "pending"})`
+        : `Disconnected (${k.error || k.wsDiagnostic || "check Kick token"})`;
+    lines.push(`${kIcon} **Kick:** ${kState}`);
+  }
+
+  return new EmbedBuilder()
+    .setColor(0xff2d75)
+    .setTitle("🌸 Noni Stream Activation Report")
+    .setDescription(lines.join("\n") || "Activation triggered.")
+    .addFields({
+      name: "🎛️ Control Panel",
+      value: "https://noni-bot.onrender.com/panel",
+    })
+    .setTimestamp();
+}
 
 // ─── Real-Time Infrastructure & Stream Monitor Builder ────────────────────────
 function buildMonitorEmbed(client) {
@@ -1124,6 +1170,35 @@ client.once(Events.ClientReady, async (c) => {
           },
         ],
       },
+      {
+        name: "golive",
+        description: "Activate Noni on YouTube & Kick live chat right now and send her intro message",
+        options: [
+          {
+            name: "platform",
+            description: "Where you went live",
+            type: 3, // STRING
+            required: false,
+            choices: [
+              { name: "Both (YouTube + Kick)", value: "both" },
+              { name: "YouTube Only", value: "youtube" },
+              { name: "Kick Only", value: "kick" },
+            ],
+          },
+          {
+            name: "youtube_url",
+            description: "Optional YouTube stream URL or Video ID (if auto-detect misses)",
+            type: 3, // STRING
+            required: false,
+          },
+          {
+            name: "message",
+            description: "Optional custom intro message for chat",
+            type: 3, // STRING
+            required: false,
+          },
+        ],
+      },
     ];
     await c.application.commands.set(slashCommands);
     console.log("[Bot] Slash commands (/play, /skip, /pause, /resume, /stop, /queue, /myplaylist, /linkyoutube) registered successfully!");
@@ -1187,6 +1262,14 @@ http
       if (handledKick) return;
     } catch (e) {
       console.error("[Dashboard] Error handling kick request:", e);
+    }
+
+    // ── Noni Unified Live Control Panel (/panel & /api/panel/*) ─────────────
+    try {
+      const handledPanel = await handleNoniPanelRequest(req, res, { adminSecret: ADMIN_SECRET });
+      if (handledPanel) return;
+    } catch (e) {
+      console.error("[Dashboard] Error handling panel request:", e);
     }
     if (req.method === "POST" && req.url === "/alert") {
       const auth = req.headers.authorization || "";
@@ -1268,7 +1351,7 @@ http
       markManualWakeup();
       if (markLive) {
         setYouTubeLiveState(true, videoId);
-        wakeLiveChatEngine();
+        wakeLiveChatEngine({ videoId });
         wakeKickChatEngine();
         wakeClipperDaemon();
         pollYouTubeLive().catch(() => {});
@@ -3826,6 +3909,47 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
+  // ─── Manual Stream Go-Live Activation (!golive, !nonion) ───────────────────
+  if (
+    rawLower === "!golive" ||
+    rawLower.startsWith("!golive ") ||
+    rawLower === "!nonion" ||
+    rawLower.startsWith("!nonion ")
+  ) {
+    if (!canControlStreamNoni(message.member, message.author)) {
+      await message.reply("🌸 Yeh command sirf Fluid ya server admins use kar sakte hain!");
+      return;
+    }
+    const arg = rawContent.replace(/^(?:!golive|!nonion)\s*/i, "").trim();
+    let platform = "both";
+    let youtubeUrl = "";
+    let customMessage = "";
+
+    const ytMatch = arg.match(/https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\S+/i);
+    if (ytMatch) {
+      youtubeUrl = ytMatch[0];
+      platform = "youtube";
+    }
+    const tokensArg = arg.replace(youtubeUrl, "").trim();
+    if (/^(?:yt|youtube)\b/i.test(tokensArg)) {
+      platform = "youtube";
+      customMessage = tokensArg.replace(/^(?:yt|youtube)\s*/i, "").trim();
+    } else if (/^kick\b/i.test(tokensArg)) {
+      platform = "kick";
+      customMessage = tokensArg.replace(/^kick\s*/i, "").trim();
+    } else if (/^both\b/i.test(tokensArg)) {
+      platform = "both";
+      customMessage = tokensArg.replace(/^both\s*/i, "").trim();
+    } else if (tokensArg) {
+      customMessage = tokensArg;
+    }
+
+    const statusMsg = await message.reply("⚡ Noni ko live chat par activate kar rahi hoon...");
+    const result = await activateNoniOnStreams({ platform, youtubeUrl, customMessage });
+    await statusMsg.edit({ content: "", embeds: [buildGoLiveEmbed(result)] }).catch(() => {});
+    return;
+  }
+
   // ─── Managing Moderator Stream Title Command (!title, !settitle, !viraltitle) ───
   if (
     rawLower.startsWith("!settitle") ||
@@ -4098,6 +4222,21 @@ client.on(Events.InteractionCreate, async (interaction) => {
         }
       }
       return;
+    }
+
+    if (interaction.commandName === "golive") {
+      if (!canControlStreamNoni(interaction.member, interaction.user)) {
+        return interaction.reply({
+          content: "🌸 Yeh command sirf Fluid ya server admins use kar sakte hain!",
+          ephemeral: true,
+        });
+      }
+      await interaction.deferReply();
+      const platform = interaction.options.getString("platform") || "both";
+      const youtubeUrl = interaction.options.getString("youtube_url") || "";
+      const customMessage = interaction.options.getString("message") || "";
+      const result = await activateNoniOnStreams({ platform, youtubeUrl, customMessage });
+      return interaction.editReply({ embeds: [buildGoLiveEmbed(result)] });
     }
 
     if (interaction.commandName === "settitle") {
@@ -5555,74 +5694,77 @@ async function pollYouTubeLive() {
   try {
     let html = null;
     let videoId = null;
+    const ytHeaders = {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "Accept-Language": "en-US,en;q=0.9",
+      Cookie:
+        process.env.YOUTUBE_CONSENT_COOKIE ||
+        "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg; CONSENT=YES+cb.20230531-04-p0.en+FX+908",
+    };
 
-    // 1. Check channel RSS feed first (zero quota, ~3 KB XML)
-    try {
-      const rssRes = await fetch(
-        `https://www.youtube.com/feeds/videos.xml?channel_id=${YOUTUBE_CHANNEL_ID}`
-      );
-      if (rssRes.ok) {
-        const xml = await rssRes.text();
-        const vids = [...xml.matchAll(/<yt:videoId>([^<]+)<\/yt:videoId>/g)].map((m) => m[1]);
-        if (vids.length > 0) {
-          const topVid = vids[0];
-          const isSameOfflineVid =
-            STREAM_ONLY_MODE &&
-            !isAnyStreamLive() &&
-            lastPolledRssVid === topVid &&
-            Date.now() - lastFullHtmlScrapeAt < 30 * 60 * 1000;
-          if (isSameOfflineVid) {
-            return;
-          }
-          lastPolledRssVid = topVid;
-          lastFullHtmlScrapeAt = Date.now();
-          const vidRes = await fetch(`https://www.youtube.com/watch?v=${topVid}`, {
-            headers: {
-              "User-Agent":
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            },
-          });
-          if (vidRes.ok) {
-            const vidText = await vidRes.text();
-            if (vidText.includes(YOUTUBE_CHANNEL_ID)) {
-              html = vidText;
-              videoId = topVid;
+    // 1. Always check live endpoints directly first (RSS often lags or returns 503 for active streams)
+    const urlsToTry = [
+      `https://www.youtube.com/@fluidislive/live`,
+      `https://www.youtube.com/channel/${YOUTUBE_CHANNEL_ID}/live`,
+    ];
+
+    for (const testUrl of urlsToTry) {
+      try {
+        const res = await fetch(testUrl, {
+          redirect: "follow",
+          headers: ytHeaders,
+        });
+        if (!res.ok) continue;
+        const text = await res.text();
+        const videoIdMatch =
+          text.match(/<link rel="canonical" href="[^"]*watch\?v=([a-zA-Z0-9_-]{11})/) ||
+          text.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
+        if (videoIdMatch) {
+          html = text;
+          videoId = videoIdMatch[1];
+          break;
+        }
+      } catch (fetchErr) {
+        console.warn(`[YouTube Poller] Fetch failed for ${testUrl}:`, fetchErr.message);
+      }
+    }
+
+    // 2. Fallback to RSS feed only if /live endpoints did not yield a video
+    if (!html || !videoId) {
+      try {
+        const rssRes = await fetch(
+          `https://www.youtube.com/feeds/videos.xml?channel_id=${YOUTUBE_CHANNEL_ID}`
+        );
+        if (rssRes.ok) {
+          const xml = await rssRes.text();
+          const vids = [...xml.matchAll(/<yt:videoId>([^<]+)<\/yt:videoId>/g)].map((m) => m[1]);
+          if (vids.length > 0) {
+            const topVid = vids[0];
+            const isSameOfflineVid =
+              STREAM_ONLY_MODE &&
+              !isAnyStreamLive() &&
+              lastPolledRssVid === topVid &&
+              Date.now() - lastFullHtmlScrapeAt < 30 * 60 * 1000;
+            if (isSameOfflineVid) {
+              return;
+            }
+            lastPolledRssVid = topVid;
+            lastFullHtmlScrapeAt = Date.now();
+            const vidRes = await fetch(`https://www.youtube.com/watch?v=${topVid}`, {
+              headers: ytHeaders,
+            });
+            if (vidRes.ok) {
+              const vidText = await vidRes.text();
+              if (vidText.includes(YOUTUBE_CHANNEL_ID)) {
+                html = vidText;
+                videoId = topVid;
+              }
             }
           }
         }
-      }
-    } catch (rssErr) {
-      console.warn("[YouTube Poller] RSS fetch error:", rssErr.message);
-    }
-
-    // 2. Fallback to scraping /live page if RSS had no active stream
-    if (!html || !videoId) {
-      const urlsToTry = [
-        `https://www.youtube.com/@fluidislive/live`,
-        `https://www.youtube.com/channel/${YOUTUBE_CHANNEL_ID}/live`,
-      ];
-
-      for (const testUrl of urlsToTry) {
-        try {
-          const res = await fetch(testUrl, {
-            redirect: "follow",
-            headers: {
-              "User-Agent":
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            },
-          });
-          const text = await res.text();
-          const videoIdMatch =
-            text.match(/<link rel="canonical" href="[^"]*watch\?v=([a-zA-Z0-9_-]{11})/) ||
-            text.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
-          if (videoIdMatch) {
-            html = text;
-            videoId = videoIdMatch[1];
-            break;
-          }
-        } catch (fetchErr) {
-          console.warn(`[YouTube Poller] Fetch failed for ${testUrl}:`, fetchErr.message);
-        }
+      } catch (rssErr) {
+        console.warn("[YouTube Poller] RSS fetch error:", rssErr.message);
       }
     }
 

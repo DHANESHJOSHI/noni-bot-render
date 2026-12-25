@@ -1038,6 +1038,14 @@ async function connectCentrifugo() {
             console.log(
               `[KickChat] 🎉 LIVE KICK CHATROOM SUBSCRIBED! Noni is now listening on kick.com/${KICK_CHANNEL_SLUG} 🌸`
             );
+            if (pendingKickIntroMessage && Date.now() - lastKickIntroAt > 30000) {
+              const introToSend = pendingKickIntroMessage;
+              pendingKickIntroMessage = null;
+              lastKickIntroAt = Date.now();
+              postKickChatMessage(introToSend).catch((e) =>
+                console.warn("[KickChat] Intro message post error:", e.message)
+              );
+            }
           }
 
           // Handle incoming live chat message
@@ -1082,16 +1090,35 @@ async function connectCentrifugo() {
 
 const kickAudioTarget = `https://kick.com/${KICK_CHANNEL_SLUG}`;
 let kickLiveCheckInterval = null;
+let wasKickStreamLive = false;
+let manualKickOverrideUntil = 0;
+let pendingKickIntroMessage = null;
+let lastKickIntroAt = 0;
+
+const DEFAULT_KICK_INTRO =
+  `🌸✨ Main aa gayi guys! Noni is here & KICK STREAM IS LIVE! Baat karni ho toh "noni hello" likho! 🎮🔥`;
 
 export async function checkKickLiveStatus() {
   try {
     const data = await fetchKickChannelData();
     if (data) {
-      const isLive = Boolean(data.livestream && data.livestream.is_live);
+      const apiLive = Boolean(data.livestream && data.livestream.is_live);
+      const isForcedWindow = Date.now() < manualKickOverrideUntil;
+      const isLive = apiLive || isForcedWindow;
       const listenerRunning = isAudioListenerActive(kickAudioTarget);
       setKickLiveState(isLive);
 
       if (isLive) {
+        if (!wasKickStreamLive && apiLive && Date.now() - lastKickIntroAt > 15 * 60 * 1000) {
+          if (isConnected) {
+            lastKickIntroAt = Date.now();
+            postKickChatMessage(DEFAULT_KICK_INTRO).catch(() => {});
+          } else {
+            pendingKickIntroMessage = DEFAULT_KICK_INTRO;
+          }
+        }
+        wasKickStreamLive = true;
+
         if (!isConnected && !isConnectingCentrifugo) {
           await resolveKickChatroomId();
           connectCentrifugo();
@@ -1104,6 +1131,7 @@ export async function checkKickLiveStatus() {
           });
         }
       } else {
+        wasKickStreamLive = false;
         if (listenerRunning) {
           console.log(`[KickChat] ⚪ Fluid is no longer live on Kick. Stopping voice listener...`);
           stopStreamAudioListener(kickAudioTarget);
@@ -1152,8 +1180,56 @@ export async function startKickChatEngine() {
   }
 }
 
-export async function wakeKickChatEngine() {
+export async function wakeKickChatEngine(options = {}) {
+  const { force = false, announce = false, customMessage = "" } = options || {};
+  const introMsg = (customMessage || "").trim() || DEFAULT_KICK_INTRO;
+
+  if (force) {
+    manualKickOverrideUntil = Date.now() + 10 * 60 * 1000;
+    setKickLiveState(true);
+  }
+
+  if (isConnected) {
+    let postedIntro = false;
+    if (announce) {
+      lastKickIntroAt = Date.now();
+      postedIntro = await postKickChatMessage(introMsg);
+    }
+    return {
+      ok: true,
+      alreadyConnected: true,
+      connected: true,
+      postedIntro,
+      chatroomId: currentChatroomId,
+    };
+  }
+
+  if (force) {
+    if (announce) pendingKickIntroMessage = introMsg;
+    await resolveKickChatroomId();
+    connectCentrifugo();
+    for (let i = 0; i < 7; i++) {
+      if (isConnected) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return {
+      ok: isConnected,
+      alreadyConnected: false,
+      connected: isConnected,
+      connecting: isConnectingCentrifugo,
+      chatroomId: currentChatroomId,
+      wsDiagnostic: lastWsDiagnostic,
+      error: lastWsError,
+    };
+  }
+
   await checkKickLiveStatus();
+  return {
+    ok: isConnected,
+    connected: isConnected,
+    chatroomId: currentChatroomId,
+    wsDiagnostic: lastWsDiagnostic,
+  };
 }
 
 export async function stopKickChatEngine() {

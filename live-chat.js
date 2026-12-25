@@ -68,9 +68,24 @@ import {
   QUIET_CHAT_MODE,
 } from "./stream-gate.js";
 
-// Set desktop Chrome user-agent for Innertube reliability
+const YT_CONSENT_COOKIE =
+  process.env.YOUTUBE_CONSENT_COOKIE ||
+  "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg; CONSENT=YES+cb.20230531-04-p0.en+FX+908";
+
+function getYouTubeHeaders() {
+  return {
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.9",
+    Cookie: YT_CONSENT_COOKIE,
+  };
+}
+
+// Set desktop Chrome user-agent + consent cookie for Innertube reliability on cloud IPs
 axios.defaults.headers.common["User-Agent"] =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+axios.defaults.headers.common["Accept-Language"] = "en-US,en;q=0.9";
+axios.defaults.headers.common["Cookie"] = YT_CONSENT_COOKIE;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -98,6 +113,11 @@ let lastQuotaResetDay = new Date().getUTCDate();
 let reconnectTimeout = null;
 let bannerInterval = null;
 let lastWelcomeTime = 0;
+let lastConnectError = null;
+let lastConnectAttemptAt = 0;
+let lastConnectedAt = 0;
+let lastTokenError = null;
+const announcedLiveIntroVideos = new Set();
 
 // Dynamic Like Goal Tracking (prestige milestones: 100 -> 250 -> 500 -> 1000 -> 2000 -> 3000)
 let currentLikes = 0;
@@ -215,10 +235,14 @@ export function reloadTokens(newTokens) {
 
 async function getAccessToken() {
   if (!tokens) loadTokens();
-  if (!tokens || !tokens.refresh_token) return null;
+  if (!tokens || !tokens.refresh_token) {
+    lastTokenError = "Missing YouTube OAuth tokens (set YOUTUBE_TOKENS_JSON or youtube_tokens.json)";
+    return null;
+  }
 
   // If token is still valid (5-minute buffer)
   if (tokens.access_token && tokens.expires_at && Date.now() < tokens.expires_at - 300000) {
+    lastTokenError = null;
     return tokens.access_token;
   }
 
@@ -237,15 +261,19 @@ async function getAccessToken() {
     if (data.access_token) {
       tokens.access_token = data.access_token;
       tokens.expires_at = Date.now() + (data.expires_in || 3600) * 1000;
+      lastTokenError = null;
       try {
         fs.writeFileSync(path.join(__dirname, "youtube_tokens.json"), JSON.stringify(tokens, null, 2));
       } catch (_) {}
       return data.access_token;
     }
+    lastTokenError = data.error_description || data.error || "OAuth token refresh failed";
+    console.error("[LiveChat] Token refresh rejected:", lastTokenError);
   } catch (err) {
+    lastTokenError = err.message;
     console.error("[LiveChat] Token refresh error:", err.message);
   }
-  return tokens.access_token;
+  return tokens.access_token || null;
 }
 
 /**
@@ -253,7 +281,10 @@ async function getAccessToken() {
  */
 async function fetchActiveLiveChatId(videoId) {
   const accessToken = await getAccessToken();
-  if (!accessToken) return null;
+  if (!accessToken) {
+    console.warn(`[LiveChat] ⚠️ Cannot fetch activeLiveChatId for ${videoId}: ${lastTokenError || "no access token"}`);
+    return null;
+  }
 
   try {
     const res = await fetch(
@@ -261,12 +292,21 @@ async function fetchActiveLiveChatId(videoId) {
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
     const data = await res.json();
+    if (!res.ok) {
+      lastTokenError = data?.error?.message || `YouTube videos API HTTP ${res.status}`;
+      console.error("[LiveChat] fetchActiveLiveChatId API error:", lastTokenError);
+      return null;
+    }
     const item = data.items?.[0];
     if (item?.liveStreamingDetails?.actualStartTime) {
       actualStreamStartTime = new Date(item.liveStreamingDetails.actualStartTime).getTime();
       console.log(`[LiveChat] ⏱️ Stream actual start time recorded: ${new Date(actualStreamStartTime).toLocaleTimeString()}`);
     }
-    return item?.liveStreamingDetails?.activeLiveChatId || null;
+    const chatId = item?.liveStreamingDetails?.activeLiveChatId || null;
+    if (!chatId) {
+      console.warn(`[LiveChat] ⚠️ Video ${videoId} returned no activeLiveChatId (liveBroadcastContent=${item?.snippet?.liveBroadcastContent || "unknown"})`);
+    }
+    return chatId;
   } catch (err) {
     console.error("[LiveChat] fetchActiveLiveChatId error:", err.message);
     return null;
@@ -1590,7 +1630,10 @@ async function postChatMessage(chatId, text) {
   return (postChatPromiseQueue = postChatPromiseQueue
     .then(async () => {
       const accessToken = await getAccessToken();
-      if (!accessToken || !chatId) return;
+      if (!accessToken || !chatId) {
+        console.warn(`[LiveChat] ⚠️ Post skipped (accessToken=${Boolean(accessToken)}, chatId=${Boolean(chatId)}, tokenError=${lastTokenError || "none"})`);
+        return;
+      }
 
       // Daily quota tracker check (10,000 units max / 50 units = 200 messages/day)
       const currentDay = new Date().getUTCDate();
@@ -1625,10 +1668,13 @@ async function postChatMessage(chatId, text) {
       });
 
       if (!res.ok) {
-        console.error("[LiveChat] Post message failed:", res.status, await res.text());
+        const errBody = await res.text();
+        lastTokenError = `YouTube post HTTP ${res.status}: ${errBody.slice(0, 160)}`;
+        console.error("[LiveChat] Post message failed:", res.status, errBody);
       } else {
         lastPostTime = Date.now();
         dailyReplyCount++;
+        lastTokenError = null;
         console.log(`[LiveChat] 💬 Noni posted (${dailyReplyCount}/180 today): "${text.slice(0, 100)}..."`);
       }
     })
@@ -1888,15 +1934,28 @@ function stopAudioWatchdogInterval() {
   }
 }
 
+export function extractYouTubeVideoId(input) {
+  if (!input) return null;
+  const raw = String(input).trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
+  const patterns = [
+    /[?&]v=([a-zA-Z0-9_-]{11})/,
+    /youtu\.be\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/live\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const re of patterns) {
+    const m = raw.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
 export async function checkStreamBroadcastStatus(videoId) {
   if (!videoId) return { isLiveNow: false, isUpcoming: false, scheduledStartTime: null, title: "Fluid Stream" };
   try {
     const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
+      headers: getYouTubeHeaders(),
     });
     if (res.ok) {
       const html = await res.text();
@@ -1943,74 +2002,109 @@ export async function checkStreamBroadcastStatus(videoId) {
 }
 
 async function checkChannelLiveQuick() {
-  try {
-    const res = await fetch(`https://www.youtube.com/channel/${FLUID_CHANNEL_ID}/live`, {
-      redirect: "follow",
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
-    });
-    if (!res.ok) return { isLiveNow: false, isUpcoming: false, videoId: null };
-    const html = await res.text();
-    const prMatch =
-      html.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\});(?:var|<\/script>)/s) ||
-      html.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\});/);
-    let pr = null;
-    if (prMatch) {
-      try { pr = JSON.parse(prMatch[1]); } catch (_) {}
+  const candidateUrls = [
+    `https://www.youtube.com/channel/${FLUID_CHANNEL_ID}/live`,
+    `https://www.youtube.com/@fluidislive/live`,
+  ];
+  let fallbackVideoId = null;
+  let fallbackUpcoming = false;
+
+  for (const url of candidateUrls) {
+    try {
+      const res = await fetch(url, {
+        redirect: "follow",
+        headers: getYouTubeHeaders(),
+      });
+      if (!res.ok) continue;
+      const html = await res.text();
+      const prMatch =
+        html.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\});(?:var|<\/script>)/s) ||
+        html.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\});/);
+      let pr = null;
+      if (prMatch) {
+        try { pr = JSON.parse(prMatch[1]); } catch (_) {}
+      }
+      const liveDetails = pr?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails;
+      const playabilityStatus = pr?.playabilityStatus?.status;
+      const isUpcomingFlag = pr?.videoDetails?.isUpcoming === true;
+      const isLiveFlag = pr?.videoDetails?.isLive === true;
+      const isEnded = Boolean(liveDetails?.endTimestamp);
+      const isLiveNow =
+        !isEnded &&
+        (liveDetails?.isLiveNow === true ||
+          (isLiveFlag && playabilityStatus === "OK" && !isUpcomingFlag && !html.includes('"status":"LIVE_STREAM_OFFLINE"')) ||
+          html.includes('"isLiveNow":true'));
+      const isUpcoming =
+        !isLiveNow &&
+        !isEnded &&
+        (isUpcomingFlag ||
+          playabilityStatus === "LIVE_STREAM_OFFLINE" ||
+          html.includes('"isUpcoming":true'));
+      const videoId = pr?.videoDetails?.videoId || null;
+
+      if (isLiveNow) {
+        return { isLiveNow: true, isUpcoming: false, videoId };
+      }
+      if (videoId && !fallbackVideoId) {
+        fallbackVideoId = videoId;
+        fallbackUpcoming = isUpcoming;
+      }
+    } catch (err) {
+      console.warn(`[LiveChat] checkChannelLiveQuick (${url}) error:`, err.message);
     }
-    const liveDetails = pr?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails;
-    const playabilityStatus = pr?.playabilityStatus?.status;
-    const isUpcomingFlag = pr?.videoDetails?.isUpcoming === true;
-    const isLiveFlag = pr?.videoDetails?.isLive === true;
-    const isEnded = Boolean(liveDetails?.endTimestamp);
-    const isLiveNow =
-      !isEnded &&
-      (liveDetails?.isLiveNow === true ||
-        (isLiveFlag && playabilityStatus === "OK" && !isUpcomingFlag && !html.includes('"status":"LIVE_STREAM_OFFLINE"')) ||
-        html.includes('"isLiveNow":true'));
-    const isUpcoming =
-      !isLiveNow &&
-      !isEnded &&
-      (isUpcomingFlag ||
-        playabilityStatus === "LIVE_STREAM_OFFLINE" ||
-        html.includes('"isUpcoming":true'));
-    return {
-      isLiveNow,
-      isUpcoming,
-      videoId: pr?.videoDetails?.videoId || null,
-    };
-  } catch (err) {
-    console.warn("[LiveChat] checkChannelLiveQuick error:", err.message);
-    return { isLiveNow: false, isUpcoming: false, videoId: null };
   }
+
+  return {
+    isLiveNow: false,
+    isUpcoming: fallbackUpcoming,
+    videoId: fallbackVideoId,
+  };
 }
 
 /**
  * Connects the real-time event-driven LiveChat listener.
- * In STREAM_ONLY_MODE, stays idle when offline/scheduled and only connects when LIVE NOW.
+ * In STREAM_ONLY_MODE, stays idle when offline/scheduled unless forced via /golive or /panel.
  */
-async function connectLiveStream() {
-  if (isConnecting || activeLiveChatInstance) return;
+async function connectLiveStream({
+  forcedVideoId = null,
+  force = false,
+  announce = false,
+  customMessage = "",
+} = {}) {
+  if (isConnecting || activeLiveChatInstance) return { started: Boolean(activeLiveChatInstance) };
   isConnecting = true;
+  lastConnectAttemptAt = Date.now();
+  lastConnectError = null;
 
   try {
-    if (STREAM_ONLY_MODE) {
+    let targetVideoId = extractYouTubeVideoId(forcedVideoId);
+
+    if (STREAM_ONLY_MODE && !force) {
       const quick = await checkChannelLiveQuick();
-      if (!quick.isLiveNow) {
+      if (!quick.isLiveNow && !targetVideoId) {
         setYouTubeLiveState(false);
         const stateLabel = quick.isUpcoming ? "SCHEDULED (not live yet)" : "OFFLINE";
+        lastConnectError = `Stream is ${stateLabel}`;
         console.log(`[LiveChat] 💤 Stream is ${stateLabel}. Staying idle to save Render bandwidth (rechecking in 5m or on Worker wakeup).`);
         scheduleReconnect(5 * 60 * 1000);
-        return;
+        return { started: false, error: lastConnectError };
       }
-      setYouTubeLiveState(true, quick.videoId);
+      if (!targetVideoId) targetVideoId = quick.videoId;
+      setYouTubeLiveState(true, targetVideoId);
+    } else if (force) {
+      if (!targetVideoId) {
+        const quick = await checkChannelLiveQuick();
+        targetVideoId = quick.videoId;
+      }
+      if (targetVideoId) {
+        setYouTubeLiveState(true, targetVideoId);
+      }
     }
 
-    console.log(`[LiveChat] Checking for active live stream on channel ${FLUID_CHANNEL_ID}...`);
-    const liveChat = new LiveChat({ channelId: FLUID_CHANNEL_ID });
+    console.log(`[LiveChat] Checking for active live stream on ${targetVideoId ? `video ${targetVideoId}` : `channel ${FLUID_CHANNEL_ID}`}...`);
+    const liveChat = targetVideoId
+      ? new LiveChat({ liveId: targetVideoId })
+      : new LiveChat({ channelId: FLUID_CHANNEL_ID });
     let isCatchup = true;
 
     liveChat.on("start", async (liveId) => {
@@ -2033,6 +2127,8 @@ async function connectLiveStream() {
 
       async function triggerLiveBroadcastStart() {
         setYouTubeLiveState(true, liveId);
+        lastConnectedAt = Date.now();
+        lastConnectError = null;
         // Reset stream timeline mapping & chat laugh detector for the new broadcast
         streamTimelineMoments = [{ offsetSec: 0, timeFormatted: "00:00", label: "Stream Start 🌸", type: "event", recordedAt: Date.now() }];
         recentLaughMessages = [];
@@ -2045,17 +2141,25 @@ async function connectLiveStream() {
           startLikeCheckInterval();
           checkLiveLikes();
 
-          // 🌸 Stream Starting Motivational Quote (AI powered & fresh daily)
-          try {
-            const startQuote = await fetchFreshCreativeContent("start", "Fluid");
-            await postChatMessage(
-              currentChatId,
-              `🌸✨ Hi everyone! Noni is here & STREAM IS LIVE! "${startQuote}" Chalo sab log like button daba do aur enjoy karo! 🎮🔥`
-            );
-          } catch (quoteErr) {
-            console.error("[LiveChat] Stream start quote error:", quoteErr.message);
+          // 🌸 Stream Starting Intro / Motivational Quote
+          if (!announcedLiveIntroVideos.has(liveId) || announce) {
+            announcedLiveIntroVideos.add(liveId);
+            try {
+              if (customMessage) {
+                await postChatMessage(currentChatId, customMessage);
+              } else {
+                const startQuote = await fetchFreshCreativeContent("start", "Fluid");
+                await postChatMessage(
+                  currentChatId,
+                  `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! "${startQuote}" Baat karni ho toh "noni hello" likho! 🎮🔥`
+                );
+              }
+            } catch (quoteErr) {
+              console.error("[LiveChat] Stream start quote error:", quoteErr.message);
+            }
           }
         } else {
+          lastConnectError = lastTokenError || "Could not obtain activeLiveChatId (check YOUTUBE_TOKENS_JSON)";
           console.warn("[LiveChat] Could not obtain activeLiveChatId for posting.");
         }
 
@@ -2076,7 +2180,7 @@ async function connectLiveStream() {
         }
       }
 
-      if (statusInfo.isUpcoming) {
+      if (statusInfo.isUpcoming && !force) {
         // Stream is scheduled / upcoming!
         console.log(`[LiveChat] ⏰ Stream is scheduled for future broadcast (${statusInfo.scheduledStartTime || "Upcoming"}).`);
         if (currentChatId && !announcedScheduledStreams.has(liveId)) {
@@ -2949,6 +3053,7 @@ async function connectLiveStream() {
 
     liveChat.on("error", (err) => {
       const msg = err?.message || String(err);
+      lastConnectError = msg;
       const retryMs = STREAM_ONLY_MODE ? 5 * 60 * 1000 : 25000;
       if (msg.includes("Live Stream was not found") || msg.includes("is finished live")) {
         console.log(`[LiveChat] Channel is currently offline or stream finished. Checking again in ${Math.round(retryMs / 1000)}s...`);
@@ -2961,15 +3066,19 @@ async function connectLiveStream() {
 
     const isLive = await liveChat.start();
     if (!isLive) {
+      lastConnectError = lastConnectError || "LiveChat.start() returned false (no active live stream found)";
       cleanupLiveChat();
       scheduleReconnect(STREAM_ONLY_MODE ? 5 * 60 * 1000 : 30000);
+      return { started: false, error: lastConnectError };
     } else {
       activeLiveChatInstance = liveChat;
       // Mark catchup as finished so new real-time messages are answered
       isCatchup = false;
+      return { started: true, videoId: currentVideoId || targetVideoId, chatId: currentChatId };
     }
   } catch (err) {
     const msg = err?.message || String(err);
+    lastConnectError = msg;
     const retryMs = STREAM_ONLY_MODE ? 5 * 60 * 1000 : 30000;
     if (msg.includes("Live Stream was not found") || msg.includes("is finished live")) {
       console.log(`[LiveChat] Channel is currently offline. Checking again in ${Math.round(retryMs / 1000)}s...`);
@@ -2978,6 +3087,7 @@ async function connectLiveStream() {
     }
     cleanupLiveChat();
     scheduleReconnect(retryMs);
+    return { started: false, error: msg };
   } finally {
     isConnecting = false;
   }
@@ -3017,14 +3127,21 @@ export async function sendVoiceChatMessage(text) {
 }
 
 export function getLiveChatStatus() {
+  if (!tokens) loadTokens();
   return {
     isLive: Boolean(currentChatId),
+    listening: Boolean(activeLiveChatInstance),
     videoId: currentVideoId,
     chatId: currentChatId,
     uptime: getStreamUptimeFormatted(),
     streamConnectedTime,
     actualStreamStartTime,
     dailyReplyCount,
+    hasYouTubeTokens: Boolean(tokens?.refresh_token || tokens?.access_token),
+    tokenError: lastTokenError,
+    lastConnectError,
+    lastConnectAttemptAt: lastConnectAttemptAt || null,
+    lastConnectedAt: lastConnectedAt || null,
   };
 }
 
@@ -3282,12 +3399,62 @@ export function startLiveChatEngine() {
   connectLiveStream();
 }
 
-export function wakeLiveChatEngine() {
-  if (activeLiveChatInstance || isConnecting) return;
+export async function wakeLiveChatEngine(options = {}) {
+  const { videoId = null, force = false, announce = false, customMessage = "" } = options || {};
+  const cleanVid = extractYouTubeVideoId(videoId);
+
+  if (activeLiveChatInstance) {
+    if (!currentChatId && currentVideoId) {
+      currentChatId = await fetchActiveLiveChatId(currentVideoId);
+    }
+    let postedIntro = false;
+    if (announce && currentChatId) {
+      const msg =
+        customMessage ||
+        `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh "noni hello" likho! 🎮🔥`;
+      await postChatMessage(currentChatId, msg);
+      postedIntro = true;
+    }
+    return {
+      ok: true,
+      alreadyConnected: true,
+      listening: true,
+      videoId: currentVideoId,
+      chatId: currentChatId,
+      postedIntro,
+      tokenError: lastTokenError,
+    };
+  }
+
+  if (isConnecting) {
+    return { ok: false, connecting: true, error: "Connection already in progress" };
+  }
+
   if (reconnectTimeout) {
     clearTimeout(reconnectTimeout);
     reconnectTimeout = null;
   }
-  console.log("⚡ [Live Chat Engine] Woken up by stream signal! Checking live stream immediately...");
-  connectLiveStream();
+
+  console.log(`⚡ [Live Chat Engine] Woken up (videoId=${cleanVid || "auto"}, force=${force}, announce=${announce})!`);
+  const res = await connectLiveStream({
+    forcedVideoId: cleanVid,
+    force,
+    announce,
+    customMessage,
+  });
+
+  // Give async liveChat.on("start") a brief moment to resolve currentChatId
+  if (res?.started && !currentChatId) {
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  return {
+    ok: Boolean(res?.started),
+    alreadyConnected: false,
+    listening: Boolean(activeLiveChatInstance),
+    videoId: currentVideoId || cleanVid || null,
+    chatId: currentChatId,
+    error: res?.error || lastConnectError || null,
+    tokenError: lastTokenError,
+  };
 }

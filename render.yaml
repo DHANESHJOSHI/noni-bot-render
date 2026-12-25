@@ -25,5 +25,7 @@ services:
         sync: false
       - key: YOUTUBE_COOKIES_BASE64
         sync: false
+      - key: YOUTUBE_TOKENS_JSON
+        sync: false
       - key: MONGODB_URI
         sync: false
