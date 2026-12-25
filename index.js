@@ -1266,7 +1266,9 @@ http
 
     // ── Noni Unified Live Control Panel (/panel & /api/panel/*) ─────────────
     try {
-      const handledPanel = await handleNoniPanelRequest(req, res, { adminSecret: ADMIN_SECRET });
+      const handledPanel = await handleNoniPanelRequest(req, res, {
+        panelPassword: process.env.PANEL_PASSWORD || "fluidislive@2024",
+      });
       if (handledPanel) return;
     } catch (e) {
       console.error("[Dashboard] Error handling panel request:", e);

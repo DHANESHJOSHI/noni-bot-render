@@ -17,6 +17,8 @@ services:
         value: "false"
       - key: ADMIN_SECRET
         sync: false
+      - key: PANEL_PASSWORD
+        sync: false
       - key: DISCORD_BOT_TOKEN
         sync: false
       - key: REACTION_ROLES

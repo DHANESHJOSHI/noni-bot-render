@@ -2,10 +2,11 @@
  * noni-panel.js
  * Unified Web Control Panel & Stream Activation Engine for Noni (YouTube + Kick + Giveaway).
  * Routes:
- *   - GET  /panel               -> Noni Control Panel UI
- *   - GET  /api/panel/status    -> Aggregated YT, Kick, StreamGate & Giveaway status (Auth required)
- *   - POST /api/panel/golive    -> Force-wake & post "Main aa gayi" intro to YT and/or Kick (Auth required)
- *   - POST /api/panel/say       -> Send custom message to YT, Kick, or Both (Auth required)
+ *   - GET  /panel                         -> Password-gated Noni Control Panel UI
+ *   - GET  /api/panel/status              -> Aggregated YT, Kick, StreamGate & Giveaway status (Auth required)
+ *   - POST /api/panel/golive              -> Force-wake & post "Main aa gayi" intro to YT and/or Kick (Auth required)
+ *   - POST /api/panel/say                 -> Send custom message to YT, Kick, or Both (Auth required)
+ *   - POST /api/panel/giveaway/:action    -> Start / Stop / Pick Winner for Giveaway (Auth required)
  */
 
 import {
@@ -23,7 +24,12 @@ import {
   getStreamGateState,
   markManualWakeup,
 } from "./stream-gate.js";
-import { getGiveawayStats } from "./stream-memory-game.js";
+import {
+  getGiveawayStats,
+  startGiveaway,
+  stopGiveaway,
+  pickGiveawayWinner,
+} from "./stream-memory-game.js";
 
 const DEFAULT_INTRO_MSG =
   `🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh "noni hello" likho! 🎮🔥`;
@@ -103,15 +109,16 @@ function parseJsonBody(req) {
   });
 }
 
-function isAuthorized(req, urlObj, adminSecret) {
-  if (!adminSecret) return true;
+function isAuthorized(req, urlObj, panelPassword) {
+  const expected = panelPassword || process.env.PANEL_PASSWORD || "fluidislive@2024";
   const auth = req.headers.authorization || "";
   const bearer = auth.replace(/^Bearer\s+/i, "").trim();
-  const qToken = (urlObj.searchParams.get("token") || "").trim();
-  return bearer === adminSecret || qToken === adminSecret;
+  const headerPass = (req.headers["x-panel-password"] || "").trim();
+  const qToken = (urlObj.searchParams.get("password") || urlObj.searchParams.get("token") || "").trim();
+  return bearer === expected || headerPass === expected || qToken === expected;
 }
 
-export async function handleNoniPanelRequest(req, res, { adminSecret = "" } = {}) {
+export async function handleNoniPanelRequest(req, res, { panelPassword = "" } = {}) {
   const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   const pathname = urlObj.pathname;
 
@@ -121,7 +128,7 @@ export async function handleNoniPanelRequest(req, res, { adminSecret = "" } = {}
 
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Panel-Password");
 
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -135,9 +142,9 @@ export async function handleNoniPanelRequest(req, res, { adminSecret = "" } = {}
     return true;
   }
 
-  if (!isAuthorized(req, urlObj, adminSecret)) {
+  if (!isAuthorized(req, urlObj, panelPassword)) {
     res.writeHead(401, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ success: false, error: "Unauthorized: Invalid Admin Secret" }));
+    res.end(JSON.stringify({ success: false, error: "Galat password! Access denied." }));
     return true;
   }
 
@@ -217,6 +224,40 @@ export async function handleNoniPanelRequest(req, res, { adminSecret = "" } = {}
       res.end(JSON.stringify({ success: false, error: err.message }));
     }
     return true;
+  }
+
+  if (req.method === "POST" && pathname.startsWith("/api/panel/giveaway/")) {
+    const action = pathname.split("/").pop();
+    try {
+      const body = await parseJsonBody(req).catch(() => ({}));
+      if (action === "start") {
+        const ga = startGiveaway({
+          prize: body.prize || "1000 VP",
+          minMessages: body.minMessages || 3,
+        });
+        const announceMsg = `🎁🔥 [${ga.prize} GIVEAWAY OPEN!] !enter likho (min ${ga.minMessages} msgs + Follow IG @fluidislive, Kick Fluidislive, YT & Discord)! 🎟️✨`;
+        const chatPost = await sendVoiceChatMessage(announceMsg).catch((e) => ({ success: false, reason: e.message }));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: true, giveaway: getGiveawayStats(), announceMsg, chatPost }));
+        return true;
+      }
+      if (action === "stop") {
+        const st = stopGiveaway();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: true, giveaway: st }));
+        return true;
+      }
+      if (action === "pick") {
+        const win = pickGiveawayWinner();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: win.ok, result: win }));
+        return true;
+      }
+    } catch (err) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: false, error: err.message }));
+      return true;
+    }
   }
 
   return false;
@@ -301,6 +342,7 @@ function renderNoniPanelHtml() {
     .warn { background: rgba(245,158,11,0.2); color: #fbbf24; }
     .kv { font-size: 13px; color: var(--muted); line-height: 1.7; margin-top: 8px; }
     .kv b { color: #e5e7eb; }
+    .hidden { display: none !important; }
     pre {
       background: #0a0d13;
       border: 1px solid var(--border);
@@ -315,112 +357,144 @@ function renderNoniPanelHtml() {
 </head>
 <body>
   <div class="wrap">
-    <div class="card">
-      <div class="row" style="justify-content: space-between;">
-        <div>
-          <h1>🌸 Noni Live Control Panel</h1>
-          <div class="sub">One-click YouTube + Kick activation, live chat intro, and giveaway controls</div>
+    <div id="loginCard" class="card" style="max-width:440px; margin: 60px auto; width:100%;">
+      <h1>🔒 Noni Panel Login</h1>
+      <p class="sub" style="margin: 6px 0 14px;">Sirf Fluid ke liye — password daal ke panel unlock karein.</p>
+      <div class="row">
+        <input id="secret" type="password" placeholder="Enter Panel Password" onkeydown="if(event.key==='Enter')login()" />
+        <button onclick="login()" style="width:100%;">🔓 Unlock Noni Panel</button>
+      </div>
+      <div id="loginErr" class="sub" style="color:#f87171; margin-top:10px;"></div>
+    </div>
+
+    <div id="app" class="hidden" style="display:flex; flex-direction:column; gap:16px;">
+      <div class="card">
+        <div class="row" style="justify-content: space-between;">
+          <div>
+            <h1>🌸 Noni Live Control Panel</h1>
+            <div class="sub">One-click YouTube + Kick activation, live chat intro, and giveaway controls</div>
+          </div>
+          <div class="row">
+            <button class="sec" onclick="loadStatus()">🔄 Refresh</button>
+            <button class="red" onclick="logout()">🔒 Lock</button>
+          </div>
         </div>
-        <button class="sec" onclick="loadStatus()">🔄 Refresh</button>
       </div>
-      <div class="row" style="margin-top: 14px;">
-        <input id="secret" type="password" placeholder="Admin Secret (ADMIN_SECRET)" style="flex:1; min-width: 220px;" />
-        <button onclick="saveSecret()">🔑 Connect Panel</button>
-      </div>
-    </div>
 
-    <div class="grid">
-      <div class="card">
-        <h2>📺 YouTube Live Chat</h2>
-        <div id="ytBadge" class="pill warn">Checking...</div>
-        <div id="ytInfo" class="kv">Connect admin secret to view status.</div>
+      <div class="grid">
+        <div class="card">
+          <h2>📺 YouTube Live Chat</h2>
+          <div id="ytBadge" class="pill warn">Checking...</div>
+          <div id="ytInfo" class="kv">Loading...</div>
+        </div>
+        <div class="card">
+          <h2>🟢 Kick Live Chat</h2>
+          <div id="kickBadge" class="pill warn">Checking...</div>
+          <div id="kickInfo" class="kv">Loading...</div>
+        </div>
       </div>
-      <div class="card">
-        <h2>🟢 Kick Live Chat</h2>
-        <div id="kickBadge" class="pill warn">Checking...</div>
-        <div id="kickInfo" class="kv">Connect admin secret to view status.</div>
-      </div>
-    </div>
 
-    <div class="card">
-      <h2>🚀 Activate Noni on Stream ("Main aa gayi" + Chat Active)</h2>
-      <div class="grid" style="margin-bottom: 10px;">
-        <div>
-          <label class="sub">Platform</label>
-          <select id="goPlatform">
-            <option value="both">Both (YouTube + Kick)</option>
+      <div class="card">
+        <h2>🚀 Activate Noni on Stream ("Main aa gayi" + Chat Active)</h2>
+        <div class="grid" style="margin-bottom: 10px;">
+          <div>
+            <label class="sub">Platform</label>
+            <select id="goPlatform">
+              <option value="both">Both (YouTube + Kick)</option>
+              <option value="youtube">YouTube Only</option>
+              <option value="kick">Kick Only</option>
+            </select>
+          </div>
+          <div>
+            <label class="sub">YouTube Stream URL / Video ID (Optional)</label>
+            <input id="goYtUrl" placeholder="https://youtube.com/live/... or videoId" />
+          </div>
+        </div>
+        <div style="margin-bottom: 12px;">
+          <label class="sub">Intro Message (Optional — blank = default "Main aa gayi" intro)</label>
+          <input id="goMsg" placeholder='🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh "noni hello" likho! 🎮🔥' />
+        </div>
+        <button class="green" onclick="goLive()">⚡ Activate Noni &amp; Post Intro</button>
+      </div>
+
+      <div class="card">
+        <h2>💬 Send Live Chat Message</h2>
+        <div class="row">
+          <select id="sayPlatform" style="width: 170px;">
+            <option value="both">Both (YT + Kick)</option>
             <option value="youtube">YouTube Only</option>
             <option value="kick">Kick Only</option>
           </select>
-        </div>
-        <div>
-          <label class="sub">YouTube Stream URL / Video ID (Optional)</label>
-          <input id="goYtUrl" placeholder="https://youtube.com/live/... or videoId" />
+          <input id="sayText" placeholder="Noni se chat me kuch bulwao..." style="flex:1; min-width: 220px;" />
+          <button onclick="sendSay()">Send</button>
         </div>
       </div>
-      <div style="margin-bottom: 12px;">
-        <label class="sub">Intro Message (Optional — blank = default "Main aa gayi" intro)</label>
-        <input id="goMsg" placeholder='🌸✨ Main aa gayi guys! Noni is here & STREAM IS LIVE! Baat karni ho toh "noni hello" likho! 🎮🔥' />
-      </div>
-      <button class="green" onclick="goLive()">⚡ Activate Noni &amp; Post Intro</button>
-    </div>
 
-    <div class="card">
-      <h2>💬 Send Live Chat Message</h2>
-      <div class="row">
-        <select id="sayPlatform" style="width: 170px;">
-          <option value="both">Both (YT + Kick)</option>
-          <option value="youtube">YouTube Only</option>
-          <option value="kick">Kick Only</option>
-        </select>
-        <input id="sayText" placeholder="Noni se chat me kuch bulwao..." style="flex:1; min-width: 220px;" />
-        <button onclick="sendSay()">Send</button>
+      <div class="card">
+        <h2>🎁 Giveaway Controls</h2>
+        <div id="gaInfo" class="kv" style="margin-bottom: 10px;">—</div>
+        <div class="row">
+          <input id="gaPrize" value="1000 VP" style="width: 160px;" />
+          <button class="green" onclick="gaAction('start')">Start</button>
+          <button class="sec" onclick="gaAction('pick')">Pick Winner</button>
+          <button class="red" onclick="gaAction('stop')">Stop</button>
+        </div>
       </div>
-    </div>
 
-    <div class="card">
-      <h2>🎁 Giveaway Controls</h2>
-      <div id="gaInfo" class="kv" style="margin-bottom: 10px;">—</div>
-      <div class="row">
-        <input id="gaPrize" value="1000 VP" style="width: 160px;" />
-        <button class="green" onclick="gaAction('start')">Start</button>
-        <button class="sec" onclick="gaAction('pick')">Pick Winner</button>
-        <button class="red" onclick="gaAction('stop')">Stop</button>
+      <div class="card">
+        <h2>📋 Action Log</h2>
+        <pre id="log">Ready.</pre>
       </div>
-    </div>
-
-    <div class="card">
-      <h2>📋 Action Log</h2>
-      <pre id="log">Ready.</pre>
     </div>
   </div>
 
   <script>
     const secretEl = document.getElementById("secret");
+    const loginCard = document.getElementById("loginCard");
+    const appEl = document.getElementById("app");
+    const loginErr = document.getElementById("loginErr");
     const logEl = document.getElementById("log");
 
-    function getSecret() {
-      return localStorage.getItem("noni_admin_secret") || "";
+    function getPass() {
+      return localStorage.getItem("noni_panel_password") || "";
     }
-    function saveSecret() {
-      localStorage.setItem("noni_admin_secret", secretEl.value.trim());
-      loadStatus();
+    function showApp(unlocked) {
+      loginCard.classList.toggle("hidden", unlocked);
+      appEl.classList.toggle("hidden", !unlocked);
+    }
+    async function login() {
+      loginErr.textContent = "";
+      const p = secretEl.value.trim();
+      if (!p) { loginErr.textContent = "Password enter karo."; return; }
+      localStorage.setItem("noni_panel_password", p);
+      const ok = await loadStatus(true);
+      if (!ok) {
+        localStorage.removeItem("noni_panel_password");
+        showApp(false);
+        loginErr.textContent = "Galat password!";
+      }
+    }
+    function logout() {
+      localStorage.removeItem("noni_panel_password");
+      secretEl.value = "";
+      showApp(false);
     }
     function log(obj) {
       logEl.textContent = typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
     }
     async function api(path, opts = {}) {
       const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
-      const sec = getSecret();
-      if (sec) headers["Authorization"] = "Bearer " + sec;
+      const pass = getPass();
+      if (pass) headers["Authorization"] = "Bearer " + pass;
       const res = await fetch(path, { ...opts, headers });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
       return data;
     }
-    async function loadStatus() {
+    async function loadStatus(isLoginAttempt = false) {
       try {
         const d = await api("/api/panel/status");
+        showApp(true);
         const yt = d.youtube || {};
         const ytBadge = document.getElementById("ytBadge");
         ytBadge.className = "pill " + (yt.isLive ? "ok" : yt.listening ? "warn" : "bad");
@@ -449,8 +523,10 @@ function renderNoniPanelHtml() {
           "<b>Active:</b> " + (g.active ? "✅ YES" : "No") + " | <b>Prize:</b> " + (g.prize || "1000 VP") +
           " | <b>Entries:</b> " + (g.totalEntries || 0) + " (" + (g.totalTickets || 0) + " tickets)";
         log("Status refreshed.");
+        return true;
       } catch (e) {
-        log("Error: " + e.message);
+        if (!isLoginAttempt) log("Error: " + e.message);
+        return false;
       }
     }
     async function goLive() {
@@ -484,16 +560,17 @@ function renderNoniPanelHtml() {
     async function gaAction(action) {
       try {
         const body = action === "start" ? { prize: document.getElementById("gaPrize").value.trim() || "1000 VP" } : {};
-        const res = await api("/api/giveaway/" + action, { method: "POST", body: JSON.stringify(body) });
+        const res = await api("/api/panel/giveaway/" + action, { method: "POST", body: JSON.stringify(body) });
         log(res);
         loadStatus();
       } catch (e) { log("Error: " + e.message); }
     }
 
-    const qToken = new URLSearchParams(location.search).get("token");
-    if (qToken) localStorage.setItem("noni_admin_secret", qToken);
-    secretEl.value = getSecret();
-    if (secretEl.value) loadStatus();
+    if (getPass()) {
+      loadStatus(true).then((ok) => { if (!ok) showApp(false); });
+    } else {
+      showApp(false);
+    }
   </script>
 </body>
 </html>`;
